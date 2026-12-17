@@ -1,0 +1,32 @@
+class_name CombatEventBus
+extends Node
+## Decoupled Event Bus separating Combat Simulation from Presentation (UI, VFX, Audio).
+
+signal battle_started(stage: StageData)
+signal battle_ended(victory: bool, reason: String)
+signal battle_state_changed(new_state: CombatEnums.BattleState)
+
+signal attack_started(attacker: Node, target: Node)
+signal attack_impact(attacker: Node, target: Node)
+signal projectile_launched(source: Node, target: Node, start_pos: Vector3, target_pos: Vector3, color: Color, speed: float, is_skill: bool)
+signal skill_scene_started(caster: Node, skill: SkillData, duration: float)
+signal skill_scene_updated(progress: float)
+signal skill_scene_ended(caster: Node, skill: SkillData)
+signal skill_cast_started(caster: Node, skill: SkillData, preparation_time: float)
+signal skill_cast_cancelled(caster: Node, skill: SkillData)
+signal skill_cast(caster: Node, skill: SkillData, target_pos: Vector3, target_unit: Node)
+signal hit_landed(source: Node, target: Node, position: Vector3, attack_type: CombatEnums.AttackType, is_skill: bool)
+
+signal damage_applied(source: Node, target: Node, final_damage: float, shield_absorbed: float, type_multiplier: float, attack_type: CombatEnums.AttackType, is_skill: bool)
+signal heal_applied(source: Node, target: Node, heal_amount: float)
+
+signal shield_applied(source: Node, target: Node, amount: float, duration: float, skill_id: String)
+signal shield_hit(target: Node, absorbed: float, remaining_shield: float)
+signal shield_broken(target: Node, expired: bool)
+
+signal buff_applied(source: Node, target: Node, effect: StatusEffectData)
+signal debuff_applied(source: Node, target: Node, effect: StatusEffectData)
+signal status_removed(target: Node, effect_type: CombatEnums.StatusEffectType)
+
+signal unit_defeated(unit: Node, killer: Node)
+signal focus_target_changed(target: Node)

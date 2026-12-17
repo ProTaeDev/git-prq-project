@@ -1,0 +1,1081 @@
+class_name BattleUI
+extends Control
+## Battle Screen HUD:
+## - Top Bar: Stage, Battle Timer, Pause, Speed x1/x2, Return to Formation
+## - World-projected Unit Overhead Bars (Name, Color, HP, Shield, Type, Status)
+## - Floating Damage / Heal / Shield Numbers
+## - Skill Cut-in Banner & Targeting Status Pill
+## - Bottom Bar: Shared Cost Gauge, Skill Card Hand (max 3), Next Card Preview
+## - Victory / Defeat Overlay with Retry & Formation buttons
+
+signal retry_requested()
+signal return_to_formation_requested()
+signal respawn_enemies_requested()
+signal camera_debug_toggled()
+
+var battle_manager: BattleManager
+var battlefield: Battlefield3D
+
+var _stage_label: Label
+var _timer_label: Label
+var _cam_btn: Button
+var _scene_toggle_btn: Button
+var _pause_btn: Button
+var _speed_btn: Button
+var _speed_is_2x: bool = false
+
+var _unit_hud_layer: Control
+var _floating_layer: Control
+var _unit_bars: Dictionary = {} # CombatUnit -> Control
+var _floating_numbers: Array[Dictionary] = []
+
+var _cutin_panel: PanelContainer
+var _cutin_label: Label
+var _cutin_timer: float = 0.0
+
+var _support_cast_panel: PanelContainer
+var _support_cast_label: Label
+var _support_cast_bar: ProgressBar
+
+# M03D Shared Short EX Skill Scene Cut-in Template (reused by all 5 Wildflowers)
+var _skill_scene_overlay: Control
+var _skill_scene_strip: PanelContainer
+var _skill_scene_portrait: PanelContainer
+var _skill_scene_kanji: Label
+var _skill_scene_sub_lbl: Label
+var _skill_scene_name_lbl: Label
+var _skill_scene_role_lbl: Label
+
+var _tactical_dim_rect: ColorRect
+var _skill_info_panel: PanelContainer
+var _skill_info_icon: PanelContainer
+var _skill_info_icon_lbl: Label
+var _skill_info_title: Label
+var _skill_info_meta: Label
+var _skill_info_desc: Label
+var _aim_label: Label
+
+var _cost_bar: ProgressBar
+var _cost_label: Label
+var _cards_hbox: HBoxContainer
+var _next_card_panel: PanelContainer
+var _next_card_label: Label
+var _card_buttons: Array[Button] = []
+
+var _result_overlay: Control
+var _result_title: Label
+var _result_reason: Label
+
+func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield3D) -> void:
+	battle_manager = p_battle_manager
+	battlefield = p_battlefield
+	_build_ui()
+
+	battle_manager.battle_timer.time_updated.connect(_on_time_updated)
+	battle_manager.cost_manager.cost_changed.connect(_on_cost_changed)
+	battle_manager.card_manager.hand_updated.connect(_on_hand_updated)
+	battle_manager.units_spawned.connect(_on_units_spawned)
+	battle_manager.skill_selection_changed.connect(_on_skill_selection_changed)
+
+	CombatEvents.damage_applied.connect(_on_damage_applied)
+	CombatEvents.heal_applied.connect(_on_heal_applied)
+	CombatEvents.shield_applied.connect(_on_shield_applied)
+	CombatEvents.skill_cast.connect(_on_skill_cast)
+	CombatEvents.skill_scene_started.connect(_on_skill_scene_started)
+	CombatEvents.skill_scene_updated.connect(_on_skill_scene_updated)
+	CombatEvents.skill_scene_ended.connect(_on_skill_scene_ended)
+	CombatEvents.battle_ended.connect(_on_battle_ended)
+
+func _build_ui() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# Overhead unit bars layer
+	_unit_hud_layer = Control.new()
+	_unit_hud_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_unit_hud_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_unit_hud_layer)
+
+	# Floating combat numbers layer
+	_floating_layer = Control.new()
+	_floating_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_floating_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_floating_layer)
+
+	# --- TACTICAL AIMING DIM OVERLAY (darkens screen during EX Skill slow-mo) ---
+	_tactical_dim_rect = ColorRect.new()
+	_tactical_dim_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tactical_dim_rect.color = Color(0.02, 0.02, 0.05, 0.48)
+	_tactical_dim_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tactical_dim_rect.visible = false
+	add_child(_tactical_dim_rect)
+
+	# --- TOP BAR ---
+	var top_panel := PanelContainer.new()
+	top_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top_panel.offset_top = 0
+	top_panel.offset_bottom = 54
+	var top_style := StyleBoxFlat.new()
+	top_style.bg_color = Color(0.14, 0.12, 0.19, 0.86)
+	top_style.set_content_margin_all(8)
+	top_panel.add_theme_stylebox_override("panel", top_style)
+	add_child(top_panel)
+
+	var top_hbox := HBoxContainer.new()
+	top_hbox.add_theme_constant_override("separation", 14)
+	top_panel.add_child(top_hbox)
+
+	_stage_label = Label.new()
+	_stage_label.text = "Stage"
+	_stage_label.add_theme_font_size_override("font_size", 16)
+	_stage_label.add_theme_color_override("font_color", Color("#F8F8F5"))
+	top_hbox.add_child(_stage_label)
+
+	var sp1 := Control.new()
+	sp1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_hbox.add_child(sp1)
+
+	_timer_label = Label.new()
+	_timer_label.text = "02:00"
+	_timer_label.add_theme_font_size_override("font_size", 24)
+	_timer_label.add_theme_color_override("font_color", Color("#F8F8F5"))
+	top_hbox.add_child(_timer_label)
+
+	var sp2 := Control.new()
+	sp2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_hbox.add_child(sp2)
+
+	var respawn_btn := Button.new()
+	respawn_btn.text = "Respawn [R]"
+	respawn_btn.custom_minimum_size = Vector2(118, 34)
+	respawn_btn.pressed.connect(func():
+		_result_overlay.visible = false
+		respawn_enemies_requested.emit()
+	)
+	top_hbox.add_child(respawn_btn)
+
+	_cam_btn = Button.new()
+	_cam_btn.text = "Cam Debug [C]"
+	_cam_btn.custom_minimum_size = Vector2(124, 34)
+	_cam_btn.pressed.connect(func(): camera_debug_toggled.emit())
+	top_hbox.add_child(_cam_btn)
+
+	_scene_toggle_btn = Button.new()
+	_scene_toggle_btn.text = "EX Scene: ON"
+	_scene_toggle_btn.custom_minimum_size = Vector2(118, 34)
+	_scene_toggle_btn.pressed.connect(_on_toggle_skill_scene)
+	top_hbox.add_child(_scene_toggle_btn)
+
+	_speed_btn = Button.new()
+	_speed_btn.text = "Speed x1"
+	_speed_btn.custom_minimum_size = Vector2(96, 34)
+	_speed_btn.pressed.connect(_on_speed_pressed)
+	top_hbox.add_child(_speed_btn)
+
+	_pause_btn = Button.new()
+	_pause_btn.text = "Pause"
+	_pause_btn.custom_minimum_size = Vector2(86, 34)
+	_pause_btn.pressed.connect(_on_pause_pressed)
+	top_hbox.add_child(_pause_btn)
+
+	var back_btn := Button.new()
+	back_btn.text = "Formation"
+	back_btn.custom_minimum_size = Vector2(105, 34)
+	back_btn.pressed.connect(func(): return_to_formation_requested.emit())
+	top_hbox.add_child(back_btn)
+
+	# --- SKILL CUT-IN BANNER ---
+	_cutin_panel = PanelContainer.new()
+	_cutin_panel.anchor_left = 0.25
+	_cutin_panel.anchor_right = 0.75
+	_cutin_panel.offset_top = 66
+	_cutin_panel.offset_bottom = 112
+	_cutin_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cutin_panel.visible = false
+	var cut_style := StyleBoxFlat.new()
+	cut_style.bg_color = Color(0.47, 0.32, 0.71, 0.92)
+	cut_style.set_corner_radius_all(8)
+	cut_style.set_content_margin_all(8)
+	_cutin_panel.add_theme_stylebox_override("panel", cut_style)
+	add_child(_cutin_panel)
+
+	_cutin_label = Label.new()
+	_cutin_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cutin_label.add_theme_font_size_override("font_size", 18)
+	_cutin_label.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_cutin_panel.add_child(_cutin_label)
+
+	# --- SUPPORT UNIT CASTING INDICATOR (Off-Field Casting Bar) ---
+	_support_cast_panel = PanelContainer.new()
+	_support_cast_panel.anchor_left = 0.34
+	_support_cast_panel.anchor_right = 0.66
+	_support_cast_panel.offset_top = 118
+	_support_cast_panel.offset_bottom = 166
+	_support_cast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_support_cast_panel.visible = false
+	var sup_cast_st := StyleBoxFlat.new()
+	sup_cast_st.bg_color = Color(0.11, 0.14, 0.21, 0.92)
+	sup_cast_st.set_border_width_all(2)
+	sup_cast_st.border_color = Color("#79BCE0")
+	sup_cast_st.set_corner_radius_all(8)
+	sup_cast_st.set_content_margin_all(6)
+	_support_cast_panel.add_theme_stylebox_override("panel", sup_cast_st)
+	add_child(_support_cast_panel)
+
+	var sup_cast_vbox := VBoxContainer.new()
+	sup_cast_vbox.add_theme_constant_override("separation", 3)
+	sup_cast_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_support_cast_panel.add_child(sup_cast_vbox)
+
+	_support_cast_label = Label.new()
+	_support_cast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_support_cast_label.add_theme_font_size_override("font_size", 12)
+	_support_cast_label.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_support_cast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sup_cast_vbox.add_child(_support_cast_label)
+
+	_support_cast_bar = ProgressBar.new()
+	_support_cast_bar.min_value = 0.0
+	_support_cast_bar.max_value = 1.0
+	_support_cast_bar.show_percentage = false
+	_support_cast_bar.custom_minimum_size = Vector2(0, 10)
+	_support_cast_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sc_fill := StyleBoxFlat.new()
+	sc_fill.bg_color = Color("#79BCE0")
+	sc_fill.set_corner_radius_all(3)
+	_support_cast_bar.add_theme_stylebox_override("fill", sc_fill)
+	sup_cast_vbox.add_child(_support_cast_bar)
+
+	# --- M03D: SHARED SHORT EX SKILL SCENE CUT-IN OVERLAY ---
+	_skill_scene_overlay = Control.new()
+	_skill_scene_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_skill_scene_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_scene_overlay.visible = false
+	add_child(_skill_scene_overlay)
+
+	var scene_dim := ColorRect.new()
+	scene_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scene_dim.color = Color(0.03, 0.02, 0.06, 0.42)
+	scene_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_scene_overlay.add_child(scene_dim)
+
+	_skill_scene_strip = PanelContainer.new()
+	_skill_scene_strip.anchor_left = 0.0
+	_skill_scene_strip.anchor_right = 1.0
+	_skill_scene_strip.anchor_top = 0.34
+	_skill_scene_strip.anchor_bottom = 0.62
+	_skill_scene_strip.offset_left = 0
+	_skill_scene_strip.offset_right = 0
+	_skill_scene_strip.offset_top = 0
+	_skill_scene_strip.offset_bottom = 0
+	_skill_scene_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var strip_st := StyleBoxFlat.new()
+	strip_st.bg_color = Color(0.15, 0.12, 0.22, 0.94)
+	strip_st.border_width_top = 4
+	strip_st.border_width_bottom = 4
+	strip_st.border_color = Color("#7953B5")
+	strip_st.set_content_margin_all(18)
+	_skill_scene_strip.add_theme_stylebox_override("panel", strip_st)
+	_skill_scene_overlay.add_child(_skill_scene_strip)
+
+	var strip_center := CenterContainer.new()
+	strip_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_scene_strip.add_child(strip_center)
+
+	var strip_hbox := HBoxContainer.new()
+	strip_hbox.add_theme_constant_override("separation", 26)
+	strip_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip_center.add_child(strip_hbox)
+
+	# Placeholder Portrait Frame (colored with Character Primary & Secondary Color)
+	_skill_scene_portrait = PanelContainer.new()
+	_skill_scene_portrait.custom_minimum_size = Vector2(126, 132)
+	_skill_scene_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var port_st := StyleBoxFlat.new()
+	port_st.bg_color = Color("#25966B")
+	port_st.set_border_width_all(4)
+	port_st.border_color = Color("#F8F8F5")
+	port_st.set_corner_radius_all(14)
+	_skill_scene_portrait.add_theme_stylebox_override("panel", port_st)
+	strip_hbox.add_child(_skill_scene_portrait)
+
+	var port_vbox := VBoxContainer.new()
+	port_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	port_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_scene_portrait.add_child(port_vbox)
+
+	_skill_scene_kanji = Label.new()
+	_skill_scene_kanji.text = "薺"
+	_skill_scene_kanji.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skill_scene_kanji.add_theme_font_size_override("font_size", 42)
+	_skill_scene_kanji.add_theme_color_override("font_color", Color("#FFFFFF"))
+	_skill_scene_kanji.add_theme_color_override("font_outline_color", Color("#1C1924"))
+	_skill_scene_kanji.add_theme_constant_override("outline_size", 6)
+	_skill_scene_kanji.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	port_vbox.add_child(_skill_scene_kanji)
+
+	_skill_scene_role_lbl = Label.new()
+	_skill_scene_role_lbl.text = "FIGHTER"
+	_skill_scene_role_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skill_scene_role_lbl.add_theme_font_size_override("font_size", 12)
+	_skill_scene_role_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_skill_scene_role_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	port_vbox.add_child(_skill_scene_role_lbl)
+
+	# Skill Title Block
+	var text_vbox := VBoxContainer.new()
+	text_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	text_vbox.add_theme_constant_override("separation", 6)
+	text_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip_hbox.add_child(text_vbox)
+
+	_skill_scene_sub_lbl = Label.new()
+	_skill_scene_sub_lbl.text = "EX SKILL  •  NAZUNA"
+	_skill_scene_sub_lbl.add_theme_font_size_override("font_size", 16)
+	_skill_scene_sub_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_skill_scene_sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	text_vbox.add_child(_skill_scene_sub_lbl)
+
+	_skill_scene_name_lbl = Label.new()
+	_skill_scene_name_lbl.text = "SHEPHERD'S ARC"
+	_skill_scene_name_lbl.add_theme_font_size_override("font_size", 36)
+	_skill_scene_name_lbl.add_theme_color_override("font_color", Color("#FFFFFF"))
+	_skill_scene_name_lbl.add_theme_color_override("font_outline_color", Color("#1C1924"))
+	_skill_scene_name_lbl.add_theme_constant_override("outline_size", 7)
+	_skill_scene_name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	text_vbox.add_child(_skill_scene_name_lbl)
+
+	# --- TOP-LEFT SKILL DETAIL PANEL (visible only while a Skill Card is selected) ---
+	_skill_info_panel = PanelContainer.new()
+	_skill_info_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_skill_info_panel.offset_left = 18
+	_skill_info_panel.offset_top = 66
+	_skill_info_panel.offset_right = 410
+	_skill_info_panel.offset_bottom = 224
+	_skill_info_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_info_panel.visible = false
+	var info_style := StyleBoxFlat.new()
+	info_style.bg_color = Color(0.11, 0.09, 0.16, 0.94)
+	info_style.set_border_width_all(2)
+	info_style.border_width_left = 6
+	info_style.border_color = Color("#7953B5")
+	info_style.set_corner_radius_all(10)
+	info_style.set_content_margin_all(12)
+	_skill_info_panel.add_theme_stylebox_override("panel", info_style)
+	add_child(_skill_info_panel)
+
+	var info_vbox := VBoxContainer.new()
+	info_vbox.add_theme_constant_override("separation", 6)
+	info_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_info_panel.add_child(info_vbox)
+
+	var info_header := HBoxContainer.new()
+	info_header.add_theme_constant_override("separation", 10)
+	info_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_vbox.add_child(info_header)
+
+	_skill_info_icon = PanelContainer.new()
+	_skill_info_icon.custom_minimum_size = Vector2(42, 42)
+	_skill_info_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_skill_info_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var i_st := StyleBoxFlat.new()
+	i_st.bg_color = Color("#7953B5")
+	i_st.set_border_width_all(2)
+	i_st.border_color = Color("#F8F8F5")
+	i_st.set_corner_radius_all(21)
+	_skill_info_icon.add_theme_stylebox_override("panel", i_st)
+	info_header.add_child(_skill_info_icon)
+
+	_skill_info_icon_lbl = Label.new()
+	_skill_info_icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skill_info_icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_skill_info_icon_lbl.add_theme_font_size_override("font_size", 14)
+	_skill_info_icon_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_skill_info_icon_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_info_icon.add_child(_skill_info_icon_lbl)
+
+	var title_vbox := VBoxContainer.new()
+	title_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_header.add_child(title_vbox)
+
+	_skill_info_title = Label.new()
+	_skill_info_title.add_theme_font_size_override("font_size", 18)
+	_skill_info_title.add_theme_color_override("font_color", Color("#FFFFFF"))
+	_skill_info_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_vbox.add_child(_skill_info_title)
+
+	_skill_info_meta = Label.new()
+	_skill_info_meta.add_theme_font_size_override("font_size", 12)
+	_skill_info_meta.add_theme_color_override("font_color", Color("#D8D4E6"))
+	_skill_info_meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_vbox.add_child(_skill_info_meta)
+
+	_skill_info_desc = Label.new()
+	_skill_info_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_skill_info_desc.add_theme_font_size_override("font_size", 13)
+	_skill_info_desc.add_theme_color_override("font_color", Color("#EAE6F5"))
+	_skill_info_desc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_vbox.add_child(_skill_info_desc)
+
+	_aim_label = Label.new()
+	_aim_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_aim_label.add_theme_font_size_override("font_size", 12)
+	_aim_label.add_theme_color_override("font_color", Color("#67D6A3"))
+	_aim_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_vbox.add_child(_aim_label)
+
+	# --- BOTTOM-RIGHT SKILL CARD DOCK (Blue Archive Style: Cards Above Shared Cost + Big Cost Number) ---
+	var bottom_panel := PanelContainer.new()
+	bottom_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	bottom_panel.offset_left = -640
+	bottom_panel.offset_right = -16
+	bottom_panel.offset_top = -178
+	bottom_panel.offset_bottom = -14
+	var bot_style := StyleBoxFlat.new()
+	bot_style.bg_color = Color(0.12, 0.10, 0.17, 0.86)
+	bot_style.set_border_width_all(1)
+	bot_style.border_color = Color("#4B4263")
+	bot_style.set_corner_radius_all(12)
+	bot_style.set_content_margin_all(10)
+	bottom_panel.add_theme_stylebox_override("panel", bot_style)
+	add_child(bottom_panel)
+
+	var bot_vbox := VBoxContainer.new()
+	bot_vbox.add_theme_constant_override("separation", 8)
+	bottom_panel.add_child(bot_vbox)
+
+	# Row 1 (TOP): Next Card + 3 Skill Cards
+	var hand_row := HBoxContainer.new()
+	hand_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hand_row.add_theme_constant_override("separation", 8)
+	bot_vbox.add_child(hand_row)
+
+	_next_card_panel = PanelContainer.new()
+	_next_card_panel.custom_minimum_size = Vector2(96, 86)
+	var next_st := StyleBoxFlat.new()
+	next_st.bg_color = Color(0.18, 0.16, 0.25, 0.9)
+	next_st.set_border_width_all(1)
+	next_st.border_color = Color("#5E547A")
+	next_st.set_corner_radius_all(8)
+	next_st.set_content_margin_all(6)
+	_next_card_panel.add_theme_stylebox_override("panel", next_st)
+	hand_row.add_child(_next_card_panel)
+
+	_next_card_label = Label.new()
+	_next_card_label.text = "NEXT\n—"
+	_next_card_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_next_card_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_next_card_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_next_card_label.add_theme_font_size_override("font_size", 11)
+	_next_card_label.add_theme_color_override("font_color", Color("#C9C3DA"))
+	_next_card_panel.add_child(_next_card_label)
+
+	_cards_hbox = HBoxContainer.new()
+	_cards_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cards_hbox.add_theme_constant_override("separation", 8)
+	hand_row.add_child(_cards_hbox)
+
+	# Row 2 (BOTTOM): Shared Cost Gauge + Large Cost Number at Bottom-Right
+	var cost_row := HBoxContainer.new()
+	cost_row.add_theme_constant_override("separation", 12)
+	cost_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bot_vbox.add_child(cost_row)
+
+	var cost_bar_vbox := VBoxContainer.new()
+	cost_bar_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cost_bar_vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cost_bar_vbox.add_theme_constant_override("separation", 3)
+	cost_row.add_child(cost_bar_vbox)
+
+	var cost_title := Label.new()
+	cost_title.text = "SHARED COST"
+	cost_title.add_theme_font_size_override("font_size", 11)
+	cost_title.add_theme_color_override("font_color", Color("#B9A6E6"))
+	cost_bar_vbox.add_child(cost_title)
+
+	_cost_bar = ProgressBar.new()
+	_cost_bar.min_value = 0.0
+	_cost_bar.max_value = 10.0
+	_cost_bar.show_percentage = false
+	_cost_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cost_bar.custom_minimum_size = Vector2(0, 18)
+	var bg_st := StyleBoxFlat.new()
+	bg_st.bg_color = Color(0.08, 0.07, 0.12, 0.95)
+	bg_st.set_corner_radius_all(4)
+	_cost_bar.add_theme_stylebox_override("background", bg_st)
+	var fill_st := StyleBoxFlat.new()
+	fill_st.bg_color = Color("#7953B5")
+	fill_st.set_corner_radius_all(4)
+	_cost_bar.add_theme_stylebox_override("fill", fill_st)
+	cost_bar_vbox.add_child(_cost_bar)
+
+	# Big Bold Cost Readout at Bottom-Right Corner
+	_cost_label = Label.new()
+	_cost_label.text = "5"
+	_cost_label.custom_minimum_size = Vector2(92, 42)
+	_cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cost_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_cost_label.add_theme_font_size_override("font_size", 32)
+	_cost_label.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_cost_label.add_theme_color_override("font_outline_color", Color("#7953B5"))
+	_cost_label.add_theme_constant_override("outline_size", 5)
+	cost_row.add_child(_cost_label)
+
+	# --- VICTORY / DEFEAT OVERLAY ---
+	_result_overlay = Control.new()
+	_result_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_result_overlay.visible = false
+	add_child(_result_overlay)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.08, 0.06, 0.12, 0.72)
+	_result_overlay.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_result_overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(420, 220)
+	var cst := StyleBoxFlat.new()
+	cst.bg_color = Color("#24202D")
+	cst.set_border_width_all(2)
+	cst.border_color = Color("#7953B5")
+	cst.set_corner_radius_all(12)
+	cst.set_content_margin_all(24)
+	card.add_theme_stylebox_override("panel", cst)
+	center.add_child(card)
+
+	var rvbox := VBoxContainer.new()
+	rvbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	rvbox.add_theme_constant_override("separation", 14)
+	card.add_child(rvbox)
+
+	_result_title = Label.new()
+	_result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_title.add_theme_font_size_override("font_size", 32)
+	rvbox.add_child(_result_title)
+
+	_result_reason = Label.new()
+	_result_reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_reason.add_theme_color_override("font_color", Color("#D8D4E6"))
+	rvbox.add_child(_result_reason)
+
+	var rbtns := HBoxContainer.new()
+	rbtns.alignment = BoxContainer.ALIGNMENT_CENTER
+	rbtns.add_theme_constant_override("separation", 14)
+	rvbox.add_child(rbtns)
+
+	var retry_btn := Button.new()
+	retry_btn.text = "Retry Battle"
+	retry_btn.custom_minimum_size = Vector2(130, 42)
+	retry_btn.pressed.connect(func():
+		_result_overlay.visible = false
+		retry_requested.emit()
+	)
+	rbtns.add_child(retry_btn)
+
+	var overlay_respawn_btn := Button.new()
+	overlay_respawn_btn.text = "Respawn Enemies"
+	overlay_respawn_btn.custom_minimum_size = Vector2(150, 42)
+	overlay_respawn_btn.pressed.connect(func():
+		_result_overlay.visible = false
+		respawn_enemies_requested.emit()
+	)
+	rbtns.add_child(overlay_respawn_btn)
+
+	var form_btn := Button.new()
+	form_btn.text = "Edit Formation"
+	form_btn.custom_minimum_size = Vector2(130, 42)
+	form_btn.pressed.connect(func():
+		_result_overlay.visible = false
+		return_to_formation_requested.emit()
+	)
+	rbtns.add_child(form_btn)
+
+func show_for_battle(stage: StageData) -> void:
+	visible = true
+	_result_overlay.visible = false
+	_tactical_dim_rect.visible = false
+	_skill_info_panel.visible = false
+	_skill_scene_overlay.visible = false
+	_cutin_panel.visible = false
+	_stage_label.text = "%s — %s" % [stage.stage_id, stage.stage_name] if stage else "Battle"
+	_scene_toggle_btn.text = "EX Scene: ON" if battle_manager.config.enable_ex_skill_scene else "EX Scene: OFF"
+	_pause_btn.text = "Pause"
+	_speed_is_2x = false
+	_speed_btn.text = "Speed x1"
+	battle_manager.set_battle_speed(1.0)
+
+func set_aiming_status(text: String, is_valid: bool) -> void:
+	if text.is_empty():
+		return
+	_aim_label.text = text
+	_aim_label.add_theme_color_override("font_color", Color("#67D6A3") if is_valid else Color("#FF7575"))
+	var st := _skill_info_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if st != null:
+		if not is_valid:
+			st.border_color = Color("#E05A5A")
+		else:
+			var sel := battle_manager.get_selected_card()
+			st.border_color = CombatEnums.attack_type_color(_get_card_attack_type(sel)) if sel else Color("#25966B")
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+
+	# Update cut-in banner timer
+	if _cutin_timer > 0.0:
+		_cutin_timer -= delta
+		if _cutin_timer <= 0.0:
+			_cutin_panel.visible = false
+
+	# Project overhead bars for each alive CombatUnit
+	var cam := battlefield.camera
+	if cam != null:
+		for unit in _unit_bars.keys():
+			var bar_root: Control = _unit_bars[unit]
+			if not is_instance_valid(unit) or not unit.is_alive():
+				bar_root.visible = false
+				continue
+			var world_pos: Vector3 = unit.get_hud_anchor_world_pos()
+			if cam.is_position_behind(world_pos):
+				bar_root.visible = false
+				continue
+			bar_root.visible = true
+			var screen_pos := cam.unproject_position(world_pos)
+			bar_root.position = screen_pos - Vector2(bar_root.size.x * 0.5, bar_root.size.y)
+			_refresh_unit_bar(unit, bar_root)
+
+	# Animate floating damage/heal numbers
+	for i in range(_floating_numbers.size() - 1, -1, -1):
+		var fn: Dictionary = _floating_numbers[i]
+		var lbl: Label = fn["label"]
+		if not is_instance_valid(lbl):
+			_floating_numbers.remove_at(i)
+			continue
+		fn["elapsed"] = float(fn["elapsed"]) + delta
+		var t: float = float(fn["elapsed"]) / float(fn["duration"])
+		lbl.position.y -= 42.0 * delta
+		lbl.modulate.a = clampf(1.0 - t * t, 0.0, 1.0)
+		if t >= 1.0:
+			lbl.queue_free()
+			_floating_numbers.remove_at(i)
+
+	# Refresh Support Casting Indicator (off-field Hitomi)
+	var casting_sup: SupportUnit = null
+	for s in battle_manager.player_support_units:
+		if is_instance_valid(s) and s.is_casting_skill and not s.is_in_skill_recovery:
+			casting_sup = s
+			break
+	if casting_sup != null:
+		_support_cast_panel.visible = true
+		_support_cast_label.text = "%s — Casting %s..." % [casting_sup.unit_data.display_name, casting_sup.casting_skill_name]
+		_support_cast_bar.value = casting_sup.cast_progress
+	else:
+		_support_cast_panel.visible = false
+
+	# Refresh card affordability & casting lock tint
+	var cur_cost := battle_manager.cost_manager.current_cost
+	for i in range(_card_buttons.size()):
+		var card := battle_manager.card_manager.get_card_at(i)
+		if card == null:
+			continue
+		var is_casting := battle_manager.skill_engine.is_unit_casting(card.owner_unit)
+		var can_pay := cur_cost + 0.0001 >= card.skill_data.cost
+		_card_buttons[i].modulate = Color.WHITE if (can_pay and not is_casting) else Color(0.50, 0.50, 0.58, 0.80)
+
+func _on_units_spawned(player_combat: Array, enemy_combat: Array, _player_supports: Array) -> void:
+	for c in _unit_hud_layer.get_children():
+		c.queue_free()
+	_unit_bars.clear()
+
+	var all: Array = []
+	all.append_array(player_combat)
+	all.append_array(enemy_combat)
+	for u in all:
+		var bar := _create_unit_bar(u)
+		_unit_hud_layer.add_child(bar)
+		_unit_bars[u] = bar
+
+func _create_unit_bar(unit: CombatUnit) -> Control:
+	var root := VBoxContainer.new()
+	root.custom_minimum_size = Vector2(108, 38)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_theme_constant_override("separation", 2)
+
+	var name_lbl := Label.new()
+	name_lbl.name = "NameLbl"
+	name_lbl.text = "%s" % unit.unit_data.display_name
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_lbl.add_theme_font_size_override("font_size", 11)
+	name_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+	name_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
+	name_lbl.add_theme_constant_override("outline_size", 3)
+	root.add_child(name_lbl)
+
+	var hp_bg := ColorRect.new()
+	hp_bg.name = "HPBg"
+	hp_bg.custom_minimum_size = Vector2(100, 9)
+	hp_bg.color = Color(0.1, 0.09, 0.14, 0.9)
+	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hp_bg)
+
+	var hp_fill := ColorRect.new()
+	hp_fill.name = "HPFill"
+	hp_fill.color = Color("#25966B") if unit.faction == CombatEnums.Faction.PLAYER else CombatEnums.defense_type_color(unit.unit_data.defense_type)
+	hp_fill.position = Vector2.ZERO
+	hp_fill.size = Vector2(100, 9)
+	hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_bg.add_child(hp_fill)
+
+	var shield_fill := ColorRect.new()
+	shield_fill.name = "ShieldFill"
+	shield_fill.color = Color("#E89BC1")
+	shield_fill.position = Vector2.ZERO
+	shield_fill.size = Vector2(0, 4)
+	shield_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hp_bg.add_child(shield_fill)
+
+	# Placeholder Overhead Casting Bar (visible during Preparation / Casting)
+	var cast_bg := ColorRect.new()
+	cast_bg.name = "CastBg"
+	cast_bg.custom_minimum_size = Vector2(100, 6)
+	cast_bg.color = Color(0.09, 0.08, 0.14, 0.92)
+	cast_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cast_bg.visible = false
+	root.add_child(cast_bg)
+
+	var cast_fill := ColorRect.new()
+	cast_fill.name = "CastFill"
+	cast_fill.color = Color("#F5D76E")
+	cast_fill.position = Vector2.ZERO
+	cast_fill.size = Vector2(0, 6)
+	cast_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cast_bg.add_child(cast_fill)
+
+	var meta_lbl := Label.new()
+	meta_lbl.name = "MetaLbl"
+	meta_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	meta_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	meta_lbl.add_theme_font_size_override("font_size", 9)
+	meta_lbl.add_theme_color_override("font_color", Color("#D8D4E6"))
+	meta_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
+	meta_lbl.add_theme_constant_override("outline_size", 2)
+	root.add_child(meta_lbl)
+
+	return root
+
+func _refresh_unit_bar(unit: CombatUnit, bar_root: Control) -> void:
+	var hp_bg: ColorRect = bar_root.get_node("HPBg")
+	var hp_fill: ColorRect = hp_bg.get_node("HPFill")
+	var shield_fill: ColorRect = hp_bg.get_node("ShieldFill")
+	var meta_lbl: Label = bar_root.get_node("MetaLbl")
+
+	var w: float = hp_bg.size.x
+	var hp_ratio := clampf(unit.current_hp / maxf(1.0, unit.max_hp), 0.0, 1.0)
+	hp_fill.size.x = w * hp_ratio
+
+	var sh := unit.shield_manager.get_total_shield()
+	var sh_ratio := clampf(sh / maxf(1.0, unit.max_hp), 0.0, 1.0)
+	shield_fill.size.x = w * sh_ratio
+
+	var cast_bg: ColorRect = bar_root.get_node("CastBg")
+	var cast_fill: ColorRect = cast_bg.get_node("CastFill")
+	if unit.is_casting_skill and not unit.is_in_skill_recovery:
+		cast_bg.visible = true
+		cast_fill.size.x = w * unit.cast_progress
+		cast_fill.color = unit.casting_accent_color.lightened(0.2)
+	else:
+		cast_bg.visible = false
+
+	var tags: Array[String] = [
+		"%s/%s" % [CombatEnums.attack_type_name(unit.unit_data.attack_type).left(3), CombatEnums.defense_type_name(unit.unit_data.defense_type).left(3)]
+	]
+	if unit.is_casting_skill:
+		tags.append("RECOVER" if unit.is_in_skill_recovery else "CASTING")
+	if unit.status_manager.has_effect(CombatEnums.StatusEffectType.SLOW):
+		tags.append("SLOW")
+	if sh > 1.0:
+		tags.append("SHIELD")
+	if unit.ai != null and unit.ai.state == CombatEnums.AIState.PROTECT:
+		tags.append("GUARD")
+	meta_lbl.text = " | ".join(tags)
+
+func _on_time_updated(_rem: float, _dur: float) -> void:
+	_timer_label.text = battle_manager.battle_timer.format_mm_ss()
+
+func _on_cost_changed(cur: float, mx: float) -> void:
+	_cost_bar.max_value = mx
+	_cost_bar.value = cur
+	_cost_label.text = "%d/%d" % [int(floor(cur)), int(mx)]
+
+func _get_card_attack_type(entry: SkillCardManager.CardEntry) -> CombatEnums.AttackType:
+	if entry == null:
+		return CombatEnums.AttackType.NONE
+	if entry.skill_data != null and entry.skill_data.attack_type != CombatEnums.AttackType.NONE:
+		return entry.skill_data.attack_type
+	if entry.unit_data != null:
+		return entry.unit_data.attack_type
+	return CombatEnums.AttackType.NONE
+
+func _on_hand_updated(hand: Array, next_card: SkillCardManager.CardEntry) -> void:
+	for c in _cards_hbox.get_children():
+		c.queue_free()
+	_card_buttons.clear()
+
+	for i in range(hand.size()):
+		var entry: SkillCardManager.CardEntry = hand[i]
+		var atk_type := _get_card_attack_type(entry)
+		var card_color := CombatEnums.attack_type_color(atk_type)
+		var type_tag := "SUPPORT" if atk_type == CombatEnums.AttackType.NONE else CombatEnums.attack_type_name(atk_type).to_upper()
+
+		var btn := Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(158, 86)
+		btn.text = ""
+		var st := StyleBoxFlat.new()
+		st.bg_color = card_color.darkened(0.52)
+		st.set_border_width_all(2)
+		st.border_width_left = 6
+		st.border_color = card_color
+		st.set_corner_radius_all(8)
+		btn.add_theme_stylebox_override("normal", st)
+
+		var hover_st := st.duplicate() as StyleBoxFlat
+		hover_st.bg_color = card_color.darkened(0.38)
+		btn.add_theme_stylebox_override("hover", hover_st)
+
+		# Inner card content: Character Color Icon + Skill & Attack Type Info
+		var hbox := HBoxContainer.new()
+		hbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		hbox.offset_left = 10
+		hbox.offset_right = -10
+		hbox.offset_top = 6
+		hbox.offset_bottom = -6
+		hbox.add_theme_constant_override("separation", 10)
+		hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(hbox)
+
+		# Character Color Icon Badge
+		var icon_panel := PanelContainer.new()
+		icon_panel.custom_minimum_size = Vector2(44, 44)
+		icon_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var icon_st := StyleBoxFlat.new()
+		icon_st.bg_color = entry.unit_data.primary_color
+		icon_st.set_border_width_all(3)
+		icon_st.border_color = entry.unit_data.secondary_color
+		icon_st.set_corner_radius_all(22)
+		icon_panel.add_theme_stylebox_override("panel", icon_st)
+		hbox.add_child(icon_panel)
+
+		var icon_lbl := Label.new()
+		icon_lbl.text = entry.unit_data.display_name.left(2).to_upper()
+		icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		icon_lbl.add_theme_font_size_override("font_size", 14)
+		icon_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+		icon_lbl.add_theme_color_override("font_outline_color", Color("#1C1924"))
+		icon_lbl.add_theme_constant_override("outline_size", 4)
+		icon_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon_panel.add_child(icon_lbl)
+
+		# Text details
+		var info_vbox := VBoxContainer.new()
+		info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		info_vbox.add_theme_constant_override("separation", 2)
+		info_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hbox.add_child(info_vbox)
+
+		# Clean Card Content (NO skill name on card — shown at Top-Left when selected)
+		var top_line := Label.new()
+		top_line.text = "[%d] %s" % [i + 1, entry.unit_data.display_name]
+		top_line.add_theme_font_size_override("font_size", 14)
+		top_line.add_theme_color_override("font_color", Color("#FFFFFF"))
+		top_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		info_vbox.add_child(top_line)
+
+		var cost_line := Label.new()
+		cost_line.text = "COST %d" % int(entry.skill_data.cost)
+		cost_line.add_theme_font_size_override("font_size", 16)
+		cost_line.add_theme_color_override("font_color", Color("#F8F8F5"))
+		cost_line.add_theme_color_override("font_outline_color", Color("#1C1924"))
+		cost_line.add_theme_constant_override("outline_size", 3)
+		cost_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		info_vbox.add_child(cost_line)
+
+		var type_line := Label.new()
+		type_line.text = type_tag
+		type_line.add_theme_font_size_override("font_size", 11)
+		type_line.add_theme_color_override("font_color", card_color.lightened(0.35))
+		type_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		info_vbox.add_child(type_line)
+
+		btn.pressed.connect(func(): battle_manager.select_skill_card(i))
+		_cards_hbox.add_child(btn)
+		_card_buttons.append(btn)
+
+	if next_card != null:
+		var next_type := _get_card_attack_type(next_card)
+		var next_col := CombatEnums.attack_type_color(next_type)
+		var next_st := _next_card_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if next_st != null:
+			next_st.border_color = next_col
+			next_st.bg_color = next_col.darkened(0.68)
+		_next_card_label.text = "NEXT\n%s\nCost %d" % [next_card.unit_data.display_name, int(next_card.skill_data.cost)]
+	else:
+		_next_card_label.text = "NEXT\n(In Hand)"
+
+func _on_skill_selection_changed(selected_index: int, card: SkillCardManager.CardEntry) -> void:
+	for i in range(_card_buttons.size()):
+		var st := _card_buttons[i].get_theme_stylebox("normal") as StyleBoxFlat
+		if st == null:
+			continue
+		if i == selected_index:
+			st.border_color = Color("#F8F8F5")
+			st.set_border_width_all(3)
+		else:
+			var c := battle_manager.card_manager.get_card_at(i)
+			st.border_color = CombatEnums.attack_type_color(_get_card_attack_type(c)) if c else Color("#7953B5")
+			st.set_border_width_all(2)
+			st.border_width_left = 6
+
+	if card == null:
+		_tactical_dim_rect.visible = false
+		_skill_info_panel.visible = false
+	else:
+		var atk_type := _get_card_attack_type(card)
+		var type_col := CombatEnums.attack_type_color(atk_type)
+		var type_tag := "SUPPORT" if atk_type == CombatEnums.AttackType.NONE else CombatEnums.attack_type_name(atk_type).to_upper()
+
+		_tactical_dim_rect.visible = true
+		_skill_info_panel.visible = true
+		_skill_info_title.text = card.skill_data.display_name
+		_skill_info_meta.text = "%s  •  %s  •  Cost %d" % [card.unit_data.display_name, type_tag, int(card.skill_data.cost)]
+		_skill_info_desc.text = card.skill_data.description
+		_skill_info_icon_lbl.text = card.unit_data.display_name.left(2).to_upper()
+
+		var i_st := _skill_info_icon.get_theme_stylebox("panel") as StyleBoxFlat
+		if i_st != null:
+			i_st.bg_color = card.unit_data.primary_color
+			i_st.border_color = card.unit_data.secondary_color
+
+		var p_st := _skill_info_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if p_st != null:
+			p_st.border_color = type_col
+
+		set_aiming_status("Left-Click to Cast  |  Right-Click / ESC to Cancel", true)
+
+func _on_damage_applied(_source: Node, target: Node, final_dmg: float, absorbed: float, type_mult: float, _atk_type: CombatEnums.AttackType, is_skill: bool) -> void:
+	if not (target is Node3D):
+		return
+	var pos: Vector3 = target.global_position + Vector3(randf_range(-0.35, 0.35), 1.9, 0.0)
+	if absorbed > 0.0 and final_dmg <= 0.01:
+		_spawn_floating_text(pos, "BLOCK %d" % int(round(absorbed)), Color("#E89BC1"), 16)
+		return
+	var txt := "%d" % int(round(final_dmg))
+	var col := Color("#F8F8F5")
+	if type_mult >= 1.25:
+		txt += " WEAK!"
+		col = Color("#FFB84D")
+	elif type_mult <= 0.75:
+		txt += " RES"
+		col = Color("#9EA6C7")
+	_spawn_floating_text(pos, txt, col, 20 if is_skill else 15)
+
+func _on_heal_applied(_source: Node, target: Node, amount: float) -> void:
+	if target is Node3D:
+		_spawn_floating_text(target.global_position + Vector3(0, 2.0, 0), "+%d" % int(round(amount)), Color("#79BCE0"), 19)
+
+func _on_shield_applied(_source: Node, target: Node, amount: float, _dur: float, _sid: String) -> void:
+	if target is Node3D:
+		_spawn_floating_text(target.global_position + Vector3(0, 2.2, 0), "SHIELD +%d" % int(round(amount)), Color("#D979A5"), 18)
+
+func _on_skill_scene_started(caster: Node, skill: SkillData, _duration: float) -> void:
+	if caster == null or skill == null or caster.unit_data == null:
+		return
+	var u: UnitData = caster.unit_data
+	var is_sup: bool = (u.unit_type == CombatEnums.UnitType.SUPPORT)
+	var prefix := "SUPPORT EX SKILL" if is_sup else "EX SKILL"
+
+	_skill_scene_sub_lbl.text = "%s  •  %s" % [prefix, u.display_name.to_upper()]
+	_skill_scene_name_lbl.text = skill.display_name.to_upper()
+	_skill_scene_kanji.text = u.japanese_name if not u.japanese_name.is_empty() else u.display_name.left(2).to_upper()
+	_skill_scene_role_lbl.text = "%s • %s" % [CombatEnums.unit_class_name(u.unit_class).to_upper(), CombatEnums.rarity_name(u.rarity)]
+
+	var strip_st := _skill_scene_strip.get_theme_stylebox("panel") as StyleBoxFlat
+	if strip_st != null:
+		strip_st.bg_color = Color(u.primary_color.r * 0.35, u.primary_color.g * 0.35, u.primary_color.b * 0.35, 0.94)
+		strip_st.border_color = u.primary_color
+
+	var port_st := _skill_scene_portrait.get_theme_stylebox("panel") as StyleBoxFlat
+	if port_st != null:
+		port_st.bg_color = u.primary_color
+		port_st.border_color = u.secondary_color
+
+	_skill_scene_overlay.modulate.a = 1.0
+	_skill_scene_overlay.visible = true
+
+func _on_skill_scene_updated(progress: float) -> void:
+	if not _skill_scene_overlay.visible:
+		return
+	# Crisp fade-in (0..0.15) and fade-out (0.82..1.0)
+	if progress < 0.15:
+		_skill_scene_overlay.modulate.a = clampf(progress / 0.15, 0.0, 1.0)
+	elif progress > 0.82:
+		_skill_scene_overlay.modulate.a = clampf((1.0 - progress) / 0.18, 0.0, 1.0)
+	else:
+		_skill_scene_overlay.modulate.a = 1.0
+
+func _on_skill_scene_ended(_caster: Node, _skill: SkillData) -> void:
+	_skill_scene_overlay.visible = false
+	_skill_scene_overlay.modulate.a = 1.0
+
+func _on_toggle_skill_scene() -> void:
+	battle_manager.config.enable_ex_skill_scene = not battle_manager.config.enable_ex_skill_scene
+	_scene_toggle_btn.text = "EX Scene: ON" if battle_manager.config.enable_ex_skill_scene else "EX Scene: OFF"
+
+func _on_skill_cast(caster: Node, skill: SkillData, _tpos: Vector3, _tunit: Node) -> void:
+	if caster == null or skill == null:
+		return
+	_cutin_label.text = "%s — %s!" % [caster.unit_data.display_name.to_upper(), skill.display_name]
+	var st := _cutin_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if st != null:
+		st.bg_color = Color(caster.unit_data.primary_color.r, caster.unit_data.primary_color.g, caster.unit_data.primary_color.b, 0.92)
+	_cutin_panel.visible = true
+	_cutin_timer = 1.35
+
+func _on_battle_ended(victory: bool, reason: String) -> void:
+	_result_overlay.visible = true
+	_result_title.text = "VICTORY" if victory else "DEFEAT"
+	_result_title.add_theme_color_override("font_color", Color("#25966B") if victory else Color("#E05A5A"))
+	_result_reason.text = reason
+
+func _on_pause_pressed() -> void:
+	battle_manager.toggle_pause()
+	_pause_btn.text = "Resume" if battle_manager.battle_state == CombatEnums.BattleState.PAUSED else "Pause"
+
+func _on_speed_pressed() -> void:
+	_speed_is_2x = not _speed_is_2x
+	battle_manager.set_battle_speed(2.0 if _speed_is_2x else 1.0)
+	_speed_btn.text = "Speed x2" if _speed_is_2x else "Speed x1"
+
+func _spawn_floating_text(world_pos: Vector3, text: String, color: Color, font_size: int) -> void:
+	var cam := battlefield.camera
+	if cam == null or cam.is_position_behind(world_pos):
+		return
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	lbl.add_theme_color_override("font_outline_color", Color.BLACK)
+	lbl.add_theme_constant_override("outline_size", 4)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_floating_layer.add_child(lbl)
+	lbl.position = cam.unproject_position(world_pos) - Vector2(30, 10)
+	_floating_numbers.append({ "label": lbl, "elapsed": 0.0, "duration": 0.95 })
