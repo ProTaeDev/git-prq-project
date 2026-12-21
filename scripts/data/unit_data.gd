@@ -44,6 +44,18 @@ extends Resource
 @export var attack_execution_time: float = 0.10
 @export var attack_recovery_time: float = 0.26
 
+@export_group("Normal Attack Pattern (T02-09 Experimental — No Max Targets)")
+@export var weapon_type: CombatEnums.WeaponType = CombatEnums.WeaponType.NONE
+@export var attack_pattern: CombatEnums.AttackPattern = CombatEnums.AttackPattern.SINGLE
+@export var normal_primary_dmg_mult: float = 1.0
+@export var normal_secondary_dmg_mult: float = 0.0
+@export var normal_arc_angle_deg: float = 110.0
+@export var normal_arc_range: float = 2.0
+@export var normal_line_length: float = 3.2
+@export var normal_line_width: float = 0.9
+@export var normal_splash_radius: float = 1.6
+@export var collision_radius_px: float = -1.0 ## <= 0 uses BattleConfig.unit_collision_radius
+
 @export_group("Skills")
 @export var ex_skill: SkillData
 @export var basic_skill: SkillData
@@ -52,6 +64,11 @@ extends Resource
 
 func get_asset_character_id() -> String:
 	return base_character_id if not base_character_id.is_empty() else unit_id
+
+func get_collision_radius(config: BattleConfig) -> float:
+	if collision_radius_px > 0.0:
+		return collision_radius_px
+	return config.unit_collision_radius if config != null else 38.0
 
 ## Deep-clones UnitData including independent SkillData and StatusEffectData instances
 ## so editing a Custom Config never mutates Original Character Data or another Custom Config.
@@ -88,6 +105,16 @@ func clone_unit_data() -> UnitData:
 	copy.attack_windup_time = attack_windup_time
 	copy.attack_execution_time = attack_execution_time
 	copy.attack_recovery_time = attack_recovery_time
+	copy.weapon_type = weapon_type
+	copy.attack_pattern = attack_pattern
+	copy.normal_primary_dmg_mult = normal_primary_dmg_mult
+	copy.normal_secondary_dmg_mult = normal_secondary_dmg_mult
+	copy.normal_arc_angle_deg = normal_arc_angle_deg
+	copy.normal_arc_range = normal_arc_range
+	copy.normal_line_length = normal_line_length
+	copy.normal_line_width = normal_line_width
+	copy.normal_splash_radius = normal_splash_radius
+	copy.collision_radius_px = collision_radius_px
 	copy.ex_skill = _clone_skill(ex_skill)
 	copy.basic_skill = _clone_skill(basic_skill)
 	copy.enhanced_skill = _clone_skill(enhanced_skill)

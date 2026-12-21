@@ -18,10 +18,23 @@ var battlefield: Battlefield2D
 
 var _stage_label: Label
 var _timer_label: Label
+var _pattern_debug_btn: Button
 var _scene_toggle_btn: Button
 var _pause_btn: Button
 var _speed_btn: Button
 var _speed_is_2x: bool = false
+
+# T02-09 Normal Attack Pattern Debug Visualization & Live Metrics
+var _pattern_debug_overlay: AttackPatternDebugOverlay = null
+var _pattern_debug_enabled: bool = false
+var _debug_metrics_panel: PanelContainer
+var _debug_metrics_summary_lbl: Label
+var _debug_metrics_chars_lbl: Label
+var _debug_metrics_log_lbl: Label
+var debug_attack_log: Array[String] = []
+var debug_metrics: Dictionary = {}
+var _metrics_elapsed_sec: float = 0.0
+var _metrics_battle_active: bool = false
 
 var _unit_hud_layer: Control
 var _floating_layer: Control
@@ -92,6 +105,14 @@ func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> voi
 	CombatEvents.skill_scene_updated.connect(_on_skill_scene_updated)
 	CombatEvents.skill_scene_ended.connect(_on_skill_scene_ended)
 	CombatEvents.battle_ended.connect(_on_battle_ended)
+	CombatEvents.normal_attack_resolved.connect(_on_normal_attack_resolved)
+	CombatEvents.unit_defeated.connect(_on_metrics_unit_defeated)
+	_reset_debug_metrics()
+
+func set_pattern_debug_overlay(overlay: AttackPatternDebugOverlay) -> void:
+	_pattern_debug_overlay = overlay
+	if _pattern_debug_overlay != null:
+		_pattern_debug_overlay.set_enabled(_pattern_debug_enabled)
 
 func _build_ui() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -177,6 +198,14 @@ func _build_ui() -> void:
 	bgm_test_btn.custom_minimum_size = Vector2(84, 34)
 	bgm_test_btn.pressed.connect(func(): bgm_seek_end_requested.emit())
 	top_hbox.add_child(bgm_test_btn)
+
+	_pattern_debug_btn = Button.new()
+	_pattern_debug_btn.text = "Show Attack Pattern: OFF"
+	_pattern_debug_btn.tooltip_text = "Toggle T02-09 Normal Attack Pattern visualization, hit log, and live DPS/Swarm metrics"
+	_pattern_debug_btn.custom_minimum_size = Vector2(168, 34)
+	_pattern_debug_btn.add_theme_font_size_override("font_size", 11)
+	_pattern_debug_btn.pressed.connect(_on_toggle_pattern_debug)
+	top_hbox.add_child(_pattern_debug_btn)
 
 	_scene_toggle_btn = Button.new()
 	_scene_toggle_btn.text = "EX Scene: ON"
@@ -725,6 +754,8 @@ func _build_ui() -> void:
 	res_bgm_btn.pressed.connect(func(): bgm_seek_end_requested.emit())
 	rbtns.add_child(res_bgm_btn)
 
+	_build_debug_metrics_panel()
+
 func show_for_battle(stage: StageData) -> void:
 	visible = true
 	_result_overlay.visible = false
@@ -732,13 +763,21 @@ func show_for_battle(stage: StageData) -> void:
 	_skill_info_panel.visible = false
 	_skill_scene_overlay.visible = false
 	_cutin_panel.visible = false
-	_stage_label.text = "PvP — Competitive AI Match" if (battle_manager.party_setup != null and battle_manager.party_setup.pvp_mode) else ("%s — %s" % [stage.stage_id, stage.stage_name] if stage else "Battle")
+	if battle_manager.party_setup != null and battle_manager.party_setup.swarm_enabled:
+		_stage_label.text = "Swarm — %s (%d)" % [battle_manager.party_setup.swarm_preset_name, battle_manager.party_setup.swarm_count]
+	elif battle_manager.party_setup != null and battle_manager.party_setup.pvp_mode:
+		_stage_label.text = "PvP — Competitive AI Match"
+	else:
+		_stage_label.text = "%s — %s" % [stage.stage_id, stage.stage_name] if stage else "Battle"
 	_enemy_cost_panel.visible = battle_manager.is_competitive_enemy_active()
 	_scene_toggle_btn.text = "EX Scene: ON" if battle_manager.config.enable_ex_skill_scene else "EX Scene: OFF"
 	_pause_btn.text = "Pause"
 	_speed_is_2x = false
 	_speed_btn.text = "Speed x1"
 	battle_manager.set_battle_speed(1.0)
+	_reset_debug_metrics()
+	_metrics_battle_active = true
+	_refresh_debug_metrics_ui()
 
 func set_aiming_status(text: String, is_valid: bool) -> void:
 	if text.is_empty():
@@ -820,6 +859,13 @@ func _process(delta: float) -> void:
 		var is_casting := battle_manager.skill_engine.is_unit_casting(card.owner_unit)
 		var can_pay := cur_cost + 0.0001 >= card.skill_data.cost
 		_card_buttons[i].modulate = Color.WHITE if (can_pay and not is_casting) else Color(0.50, 0.50, 0.58, 0.80)
+
+	# T02-09 Live Debug Metrics (Clear Time, FPS, DPS, Avg Targets Hit)
+	if _metrics_battle_active and battle_manager != null and battle_manager.battle_timer != null:
+		_metrics_elapsed_sec = battle_manager.battle_timer.elapsed
+		debug_metrics["clear_time_sec"] = _metrics_elapsed_sec
+	if _pattern_debug_enabled:
+		_refresh_debug_metrics_ui()
 
 func _on_units_spawned(player_combat: Array, enemy_combat: Array, _player_supports: Array) -> void:
 	for c in _unit_hud_layer.get_children():
@@ -1233,10 +1279,198 @@ func _on_skill_cast(caster: Node, skill: SkillData, _tpos: Vector2, _tunit: Node
 	_cutin_timer = 1.35
 
 func _on_battle_ended(victory: bool, reason: String) -> void:
+	_metrics_battle_active = false
+	debug_metrics["clear_time_sec"] = _metrics_elapsed_sec
+	if _pattern_debug_enabled:
+		_refresh_debug_metrics_ui()
 	_result_overlay.visible = true
 	_result_title.text = "VICTORY" if victory else "DEFEAT"
 	_result_title.add_theme_color_override("font_color", Color("#25966B") if victory else Color("#E05A5A"))
-	_result_reason.text = reason
+	var extra_metrics := "\nClear Time: %.2fs  •  Enemies Defeated: %d  •  Avg Hit/Normal: %.2f" % [
+		_metrics_elapsed_sec,
+		int(debug_metrics.get("enemies_defeated", 0)),
+		float(debug_metrics.get("avg_targets_hit", 0.0)),
+	]
+	_result_reason.text = reason + extra_metrics
+
+func _build_debug_metrics_panel() -> void:
+	_debug_metrics_panel = PanelContainer.new()
+	_debug_metrics_panel.anchor_left = 0.0
+	_debug_metrics_panel.anchor_right = 0.0
+	_debug_metrics_panel.anchor_top = 0.0
+	_debug_metrics_panel.anchor_bottom = 0.0
+	_debug_metrics_panel.offset_left = 10
+	_debug_metrics_panel.offset_top = 60
+	_debug_metrics_panel.offset_right = 415
+	_debug_metrics_panel.offset_bottom = 355
+	_debug_metrics_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_debug_metrics_panel.visible = false
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.06, 0.05, 0.10, 0.84)
+	st.set_border_width_all(1)
+	st.border_color = Color("#39A882")
+	st.set_corner_radius_all(8)
+	st.set_content_margin_all(8)
+	_debug_metrics_panel.add_theme_stylebox_override("panel", st)
+	add_child(_debug_metrics_panel)
+
+	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_theme_constant_override("separation", 4)
+	_debug_metrics_panel.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = "ATTACK PATTERN DEBUG & METRICS (T02-09)"
+	hdr.add_theme_font_size_override("font_size", 11)
+	hdr.add_theme_color_override("font_color", Color("#67D6A3"))
+	hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(hdr)
+
+	_debug_metrics_summary_lbl = Label.new()
+	_debug_metrics_summary_lbl.add_theme_font_size_override("font_size", 11)
+	_debug_metrics_summary_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_debug_metrics_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_debug_metrics_summary_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(_debug_metrics_summary_lbl)
+
+	_debug_metrics_chars_lbl = Label.new()
+	_debug_metrics_chars_lbl.add_theme_font_size_override("font_size", 10)
+	_debug_metrics_chars_lbl.add_theme_color_override("font_color", Color("#D2B4FF"))
+	_debug_metrics_chars_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_debug_metrics_chars_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(_debug_metrics_chars_lbl)
+
+	var log_hdr := Label.new()
+	log_hdr.text = "Recent Normal Attacks (Gold=Primary | Cyan=Secondary)"
+	log_hdr.add_theme_font_size_override("font_size", 10)
+	log_hdr.add_theme_color_override("font_color", Color("#A79EC4"))
+	log_hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(log_hdr)
+
+	_debug_metrics_log_lbl = Label.new()
+	_debug_metrics_log_lbl.add_theme_font_size_override("font_size", 10)
+	_debug_metrics_log_lbl.add_theme_color_override("font_color", Color("#C9D6E8"))
+	_debug_metrics_log_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_debug_metrics_log_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(_debug_metrics_log_lbl)
+
+func _on_toggle_pattern_debug() -> void:
+	set_pattern_debug_enabled(not _pattern_debug_enabled)
+
+func set_pattern_debug_enabled(on: bool) -> void:
+	_pattern_debug_enabled = on
+	if _pattern_debug_btn != null:
+		_pattern_debug_btn.text = "Show Attack Pattern: ON" if on else "Show Attack Pattern: OFF"
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color("#1F5A45") if on else Color("#282334")
+		st.set_border_width_all(1)
+		st.border_color = Color("#4FE0A8") if on else Color("#4C4461")
+		st.set_corner_radius_all(6)
+		_pattern_debug_btn.add_theme_stylebox_override("normal", st)
+	if _pattern_debug_overlay != null:
+		_pattern_debug_overlay.set_enabled(on)
+	if _debug_metrics_panel != null:
+		_debug_metrics_panel.visible = on
+	if on:
+		_refresh_debug_metrics_ui()
+
+func _reset_debug_metrics() -> void:
+	_metrics_elapsed_sec = 0.0
+	debug_attack_log.clear()
+	debug_metrics = {
+		"normal_attacks": 0,
+		"total_targets_hit": 0,
+		"avg_targets_hit": 0.0,
+		"last_targets_hit": 0,
+		"last_total_damage": 0.0,
+		"enemies_defeated": 0,
+		"clear_time_sec": 0.0,
+		"by_character": {},
+	}
+
+func _on_normal_attack_resolved(report: Dictionary) -> void:
+	var hits: int = int(report.get("targets_hit", 1))
+	var tot_dmg: float = float(report.get("total_damage", 0.0))
+	var atk_id: String = str(report.get("attacker_id", "unit"))
+	var atk_name: String = str(report.get("attacker_name", "Unit"))
+	var pat: CombatEnums.AttackPattern = int(report.get("pattern", 0)) as CombatEnums.AttackPattern
+	var pat_name: String = CombatEnums.attack_pattern_name(pat)
+	var is_player: bool = int(report.get("attacker_faction", 0)) == int(CombatEnums.Faction.PLAYER)
+
+	if is_player:
+		var na: int = int(debug_metrics.get("normal_attacks", 0)) + 1
+		var th: int = int(debug_metrics.get("total_targets_hit", 0)) + hits
+		debug_metrics["normal_attacks"] = na
+		debug_metrics["total_targets_hit"] = th
+		debug_metrics["avg_targets_hit"] = float(th) / float(na)
+		debug_metrics["last_targets_hit"] = hits
+		debug_metrics["last_total_damage"] = tot_dmg
+
+	var by_char: Dictionary = debug_metrics["by_character"]
+	var key := "%s_%s" % ["P" if is_player else "E", atk_id]
+	if not by_char.has(key):
+		by_char[key] = {
+			"name": atk_name,
+			"faction": "P" if is_player else "E",
+			"pattern": pat_name,
+			"attacks": 0,
+			"targets_hit": 0,
+			"total_damage": 0.0,
+		}
+	var c: Dictionary = by_char[key]
+	c["attacks"] = int(c["attacks"]) + 1
+	c["targets_hit"] = int(c["targets_hit"]) + hits
+	c["total_damage"] = float(c["total_damage"]) + tot_dmg
+
+	var sec_arr: Array = report.get("secondary_targets", [])
+	var sec_names: Array[String] = []
+	for s in sec_arr:
+		sec_names.append("%s(%d)" % [str(s.get("name", "?")), int(round(float(s.get("damage", 0.0))))])
+	var sec_str: String = "none" if sec_names.is_empty() else (", ".join(sec_names.slice(0, 3)) + (" +%d" % (sec_names.size() - 3) if sec_names.size() > 3 else ""))
+	var line := "[%s] %s (%s) -> P:%s(%d) | S[%d]:%s | Tot:%d" % [
+		"P" if is_player else "E",
+		atk_name,
+		pat_name,
+		str(report.get("primary_name", "?")),
+		int(round(float(report.get("primary_damage", 0.0)))),
+		sec_arr.size(),
+		sec_str,
+		int(round(tot_dmg)),
+	]
+	debug_attack_log.append(line)
+	if debug_attack_log.size() > 6:
+		debug_attack_log.pop_front()
+
+func _on_metrics_unit_defeated(unit: Node, _killer: Node) -> void:
+	if unit != null and "faction" in unit and unit.faction == CombatEnums.Faction.ENEMY:
+		debug_metrics["enemies_defeated"] = int(debug_metrics.get("enemies_defeated", 0)) + 1
+
+func _refresh_debug_metrics_ui() -> void:
+	if _debug_metrics_summary_lbl == null:
+		return
+	var fps: int = Engine.get_frames_per_second()
+	var elapsed: float = maxf(0.01, _metrics_elapsed_sec)
+	_debug_metrics_summary_lbl.text = "FPS: %d  |  Time: %.1fs  |  Defeated: %d\nLast Hit: %d targets (%d dmg)  |  Avg Hit: %.2f" % [
+		fps,
+		_metrics_elapsed_sec,
+		int(debug_metrics.get("enemies_defeated", 0)),
+		int(debug_metrics.get("last_targets_hit", 0)),
+		int(round(float(debug_metrics.get("last_total_damage", 0.0)))),
+		float(debug_metrics.get("avg_targets_hit", 0.0)),
+	]
+	var char_lines: Array[String] = []
+	var by_char: Dictionary = debug_metrics.get("by_character", {})
+	for k in by_char.keys():
+		var c: Dictionary = by_char[k]
+		if str(c["faction"]) != "P":
+			continue
+		var atks: int = maxi(1, int(c["attacks"]))
+		var avg_h: float = float(c["targets_hit"]) / float(atks)
+		var dmg: float = float(c["total_damage"])
+		var dps: float = dmg / elapsed
+		char_lines.append("%s [%s]: Avg %.1f hit • %d dmg • %.0f DPS" % [str(c["name"]), str(c["pattern"]), avg_h, int(round(dmg)), dps])
+	_debug_metrics_chars_lbl.text = "\n".join(char_lines) if not char_lines.is_empty() else "Waiting for Normal Attacks..."
+	_debug_metrics_log_lbl.text = "\n".join(debug_attack_log) if not debug_attack_log.is_empty() else "—"
 
 func _on_pause_pressed() -> void:
 	battle_manager.toggle_pause()

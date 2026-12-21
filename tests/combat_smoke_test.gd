@@ -631,5 +631,187 @@ func _run_tests() -> void:
 	_assert(ccm2.delete_config(custom_naz_id, reg) and ccm2.delete_config(imp_unit.unit_id, reg), "T02-08: Deleted test Custom Configs cleanly")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_orig_path))
 
+	# --- T02-09: Normal Attack Pattern Experiment + Scope Amendment (No Max Targets + Slime Swarm) ---
+	var t09_reports: Array[Dictionary] = []
+	var t09_cb := func(rep: Dictionary): t09_reports.append(rep)
+	CombatEvents.normal_attack_resolved.connect(t09_cb)
+
+	# 1) Scenario A (Single Target) + Scenario B (Clustered) + Scenario C (Linear) + Scenario D (Spread)
+	ps.disable_swarm()
+	ps.clear_player()
+	var test_hero: UnitData = orig_naz.clone_unit_data()
+	test_hero.unit_id = "t09_tester"
+	test_hero.display_name = "Pattern Tester"
+	test_hero.atk = 100.0
+	test_hero.attack_type = CombatEnums.AttackType.NONE # Neutral = 100% multiplier for exact damage math
+	test_hero.attack_range = 3.0
+	ps.add_player_unit(test_hero)
+
+	# Spawn 4 enemies for controlled spatial tests
+	ps.clear_enemies()
+	ps.pvp_mode = false
+	ps.enemy_ai_profile = "UNIVERSAL"
+	for _k in range(4):
+		var dummy: UnitData = reg.enemies_by_id["thug_light"].clone_unit_data()
+		dummy.max_hp = 5000.0
+		dummy.defense_type = CombatEnums.DefenseType.LIGHT
+		ps.add_enemy_entry(dummy, PartySetupManager.SpawnLane.MID)
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+
+	var hero_u: CombatUnit = bm.player_combat_units[0]
+	var e0: CombatUnit = bm.enemy_combat_units[0]
+	var e1: CombatUnit = bm.enemy_combat_units[1]
+	var e2: CombatUnit = bm.enemy_combat_units[2]
+	var e3: CombatUnit = bm.enemy_combat_units[3]
+
+	# Scenario A — Single Pattern hits ONLY Primary even when 3 other enemies stand right beside it
+	hero_u.global_position = Vector2(0.0, 400.0)
+	e0.global_position = Vector2(110.0, 400.0)
+	e1.global_position = Vector2(130.0, 385.0)
+	e2.global_position = Vector2(130.0, 415.0)
+	e3.global_position = Vector2(490.0, 520.0) # Far spread enemy outside all patterns!
+	hero_u.unit_data.attack_pattern = CombatEnums.AttackPattern.SINGLE
+	hero_u.unit_data.normal_primary_dmg_mult = 1.0
+	hero_u.unit_data.normal_secondary_dmg_mult = 0.0
+	t09_reports.clear()
+	hero_u._deliver_normal_attack_damage(e0)
+	_assert(t09_reports.size() == 1 and int(t09_reports[0]["targets_hit"]) == 1, "T02-09 Scenario A/B: Single pattern hits Primary Target only (1 target)")
+	_assert(is_equal_approx(e0.current_hp, 4900.0) and is_equal_approx(e1.current_hp, 5000.0) and is_equal_approx(e2.current_hp, 5000.0) and is_equal_approx(e3.current_hp, 5000.0), "T02-09: Single pattern deals 100% to Primary and 0 to others")
+
+	# Scenario B & D — Arc hits clustered e0/e1/e2 (Primary 100%, Secondary 40%) and does NOT hit far spread e3!
+	for eu in [e0, e1, e2, e3]:
+		eu.current_hp = 5000.0
+	hero_u.unit_data.attack_pattern = CombatEnums.AttackPattern.ARC
+	hero_u.unit_data.normal_primary_dmg_mult = 1.0
+	hero_u.unit_data.normal_secondary_dmg_mult = 0.40
+	hero_u.unit_data.normal_arc_angle_deg = 110.0
+	hero_u.unit_data.normal_arc_range = 2.0
+	t09_reports.clear()
+	hero_u._deliver_normal_attack_damage(e0)
+	_assert(int(t09_reports[0]["targets_hit"]) == 3 and is_equal_approx(e0.current_hp, 4900.0) and is_equal_approx(e1.current_hp, 4960.0) and is_equal_approx(e2.current_hp, 4960.0) and is_equal_approx(e3.current_hp, 5000.0), "T02-09 Scenario B/D: Arc hits clustered Primary(100%) + 2 Secondaries(40%) and ignores spread enemy")
+
+	# Scenario B & D — Splash hits clustered around e0 (Primary 100%, Secondary 50%) and ignores far e3!
+	for eu in [e0, e1, e2, e3]:
+		eu.current_hp = 5000.0
+	hero_u.unit_data.attack_pattern = CombatEnums.AttackPattern.SPLASH
+	hero_u.unit_data.normal_primary_dmg_mult = 1.0
+	hero_u.unit_data.normal_secondary_dmg_mult = 0.50
+	hero_u.unit_data.normal_splash_radius = 1.5
+	t09_reports.clear()
+	hero_u._deliver_normal_attack_damage(e0)
+	_assert(int(t09_reports[0]["targets_hit"]) == 3 and is_equal_approx(e0.current_hp, 4900.0) and is_equal_approx(e1.current_hp, 4950.0) and is_equal_approx(e2.current_hp, 4950.0) and is_equal_approx(e3.current_hp, 5000.0), "T02-09 Scenario B/D: Splash hits Primary(100%) + 2 nearby(50%) and ignores outside enemy")
+
+	# Scenario C — Linear Formation (3 enemies in a straight line + 1 off-axis enemy outside width)
+	for eu in [e0, e1, e2, e3]:
+		eu.current_hp = 5000.0
+	e0.global_position = Vector2(100.0, 400.0)
+	e1.global_position = Vector2(190.0, 400.0)
+	e2.global_position = Vector2(280.0, 400.0)
+	e3.global_position = Vector2(190.0, 520.0) # Off-axis outside line width!
+	hero_u.unit_data.attack_pattern = CombatEnums.AttackPattern.LINE
+	hero_u.unit_data.normal_primary_dmg_mult = 1.0
+	hero_u.unit_data.normal_secondary_dmg_mult = 0.50
+	hero_u.unit_data.normal_line_length = 3.4
+	hero_u.unit_data.normal_line_width = 0.8
+	t09_reports.clear()
+	hero_u._deliver_normal_attack_damage(e0)
+	_assert(int(t09_reports[0]["targets_hit"]) == 3 and is_equal_approx(e0.current_hp, 4900.0) and is_equal_approx(e1.current_hp, 4950.0) and is_equal_approx(e2.current_hp, 4950.0) and is_equal_approx(e3.current_hp, 5000.0), "T02-09 Scenario C: Line (Spear) pierces all 3 aligned enemies (100%/50%) and ignores off-axis enemy")
+
+	# 2) Scope Amendment: NO Max Targets (20+ Test Slimes inside Splash/Arc -> ALL 20 take damage, zero duplicates!)
+	# Also verify all 4 Slime Swarm Test Presets (5, 15, 15 Linear, 30 Mass Invasion)
+	_assert(ps.apply_swarm_preset("swarm_01_small", reg) and ps.swarm_count == 5, "T02-09 Swarm Preset 01 (5 Slimes Clustered) configured")
+	_assert(ps.apply_swarm_preset("swarm_02_dense", reg) and ps.swarm_count == 15, "T02-09 Swarm Preset 02 (15 Slimes Clustered) configured")
+	_assert(ps.apply_swarm_preset("swarm_03_linear", reg) and ps.swarm_count == 15 and ps.swarm_formation == CombatEnums.SwarmFormation.LINEAR, "T02-09 Swarm Preset 03 (15 Slimes Linear) configured")
+	_assert(ps.apply_swarm_preset("swarm_04_mass", reg) and ps.swarm_count == 30, "T02-09 Swarm Preset 04 (30 Slimes Mass Invasion) configured")
+
+	ps.configure_swarm(20, CombatEnums.SwarmFormation.CLUSTERED, reg.enemies_by_id["test_slime"], "20-Slime Spatial Stress")
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+	_assert(bm.enemy_combat_units.size() == 20 and is_equal_approx(bm.enemy_combat_units[0].get_collision_radius(), 18.0), "T02-09 Swarm: Spawned 20 Test Slimes with small 18px collision radius")
+
+	# Toggle Show Attack Pattern ON and test hitting ALL 20 Slimes in a single Splash attack!
+	main.battle_ui.set_pattern_debug_enabled(true)
+	_assert(main.attack_pattern_overlay.enabled and main.battle_ui._debug_metrics_panel.visible, "T02-09 Debug: Show Attack Pattern toggle enables 2D Overlay & Metrics HUD")
+	var sw_hero: CombatUnit = bm.player_combat_units[0]
+	sw_hero.unit_data.attack_pattern = CombatEnums.AttackPattern.SPLASH
+	sw_hero.unit_data.normal_primary_dmg_mult = 1.0
+	sw_hero.unit_data.normal_secondary_dmg_mult = 0.50
+	sw_hero.unit_data.normal_splash_radius = 4.0
+	sw_hero.global_position = Vector2(120.0, 400.0)
+	t09_reports.clear()
+	sw_hero._deliver_normal_attack_damage(bm.enemy_combat_units[0])
+	_assert(t09_reports.size() == 1 and int(t09_reports[0]["targets_hit"]) == 20, "T02-09 Amendment: Splash hit ALL 20 Slimes inside area (NO Max Targets cap, zero duplicates)")
+	_assert(not main.battle_ui.debug_attack_log.is_empty() and int(main.battle_ui.debug_metrics["last_targets_hit"]) == 20, "T02-09 Debug Metrics: Logged Attacker, Pattern, Targets Hit (20), and Damage cleanly")
+	main.battle_ui.set_pattern_debug_enabled(false)
+	_assert(not main.attack_pattern_overlay.enabled and not main.battle_ui._debug_metrics_panel.visible, "T02-09 Debug: Toggling Show Attack Pattern OFF hides Overlay & Metrics HUD cleanly")
+
+	# 30-Slime Mass Invasion stability test (step simulation 20 frames)
+	ps.apply_swarm_preset("swarm_04_mass", reg)
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+	_assert(bm.enemy_combat_units.size() == 30 and not bm.is_competitive_enemy_active(), "T02-09 Swarm: 30-Slime Mass Invasion spawned cleanly without touching Competitive AI")
+	for _tick in range(20):
+		bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.RUNNING, "T02-09 Swarm: 30 Slimes simulated 20 ticks smoothly with zero errors")
+	ps.disable_swarm()
+
+	# 3) Scenario F — Character Config Persistence + Dynamic Editor Visibility + Backward Compatibility
+	var spear_dup: Dictionary = ccm2.duplicate_character(orig_naz, reg, "Nazuna — Spear Line Test")
+	var spear_u: UnitData = spear_dup["unit"]
+	spear_u.weapon_type = CombatEnums.WeaponType.SPEAR
+	spear_u.attack_pattern = CombatEnums.AttackPattern.LINE
+	spear_u.normal_primary_dmg_mult = 1.0
+	spear_u.normal_secondary_dmg_mult = 0.55
+	spear_u.normal_line_length = 3.6
+	spear_u.normal_line_width = 1.05
+	_assert(bool(ccm2.save_config(spear_u, reg).get("ok", false)), "T02-09 Scenario F: Saved Custom Spear Line pattern to JSON")
+	var spear_exp_path: String = test_cfg_dir.path_join("exports/spear_line_export.json")
+	_assert(bool(ccm2.export_config_json(spear_u, reg, spear_exp_path).get("ok", false)), "T02-09 Scenario F: Exported Custom Attack Pattern JSON cleanly")
+
+	# Simulated restart & reload
+	var spear_id: String = spear_u.unit_id
+	reg.unregister_custom_character(spear_id)
+	var ccm3 := CharacterConfigManager.new(test_cfg_dir)
+	ccm3.load_all_into_registry(reg)
+	var reloaded_spear: UnitData = reg.custom_by_id.get(spear_id, null)
+	_assert(reloaded_spear != null and reloaded_spear.attack_pattern == CombatEnums.AttackPattern.LINE and is_equal_approx(reloaded_spear.normal_line_length, 3.6) and is_equal_approx(reloaded_spear.normal_secondary_dmg_mult, 0.55), "T02-09 Scenario F: Reloaded Custom Attack Pattern persisted accurately across restart")
+	_assert(orig_naz.attack_pattern == CombatEnums.AttackPattern.ARC, "T02-09 Scenario F: Original Nazuna Attack Pattern remained untouched")
+
+	# Backward Compatibility: Legacy JSON without normal_attack_pattern defaults cleanly to SINGLE
+	var legacy_imp: Dictionary = ccm3.import_config_json(JSON.stringify({
+		"schema_version": 1,
+		"base_character_id": "nazuna",
+		"custom_config_id": "legacy_no_pattern",
+		"display_name": "Legacy Pre-T02-09 Config",
+		"combat_stats": { "max_hp": 1200, "atk": 130, "attack_range": 1.75, "attack_speed": 1.0, "move_speed": 2.0 }
+	}), reg)
+	_assert(bool(legacy_imp.get("ok", false)) and (legacy_imp["unit"] as UnitData).attack_pattern == CombatEnums.AttackPattern.SINGLE, "T02-09 Backward Compatibility: Legacy JSON without Attack Pattern defaults cleanly to SINGLE")
+
+	# CharacterEditorModal Dynamic Pattern Field Visibility Check
+	pb_ui._open_character_editor(reloaded_spear)
+	var ed: CharacterEditorModal = pb_ui._char_editor_modal
+	_assert((ed._num_fields["nap_line_length"] as Control).visible and not (ed._num_fields["nap_arc_angle"] as Control).visible and not (ed._num_fields["nap_splash_radius"] as Control).visible, "T02-09 Editor UI: Line pattern shows ONLY Line fields (hides Arc & Splash)")
+	ed._update_pattern_field_visibility(CombatEnums.AttackPattern.SINGLE)
+	_assert(not (ed._num_fields["nap_secondary_mult"] as Control).visible and not (ed._num_fields["nap_arc_angle"] as Control).visible and not (ed._num_fields["nap_line_length"] as Control).visible and not (ed._num_fields["nap_splash_radius"] as Control).visible, "T02-09 Editor UI: Single pattern hides Secondary & Arc/Line/Splash fields")
+	ed.visible = false
+
+	# Scenario E — Player vs Competitive AI mirror with same Spear Line Custom Character
+	ps.clear_player()
+	ps.add_player_unit(reloaded_spear)
+	ps.clear_enemies()
+	ps.pvp_mode = true
+	ps.enemy_ai_profile = "COMPETITIVE"
+	ps.add_enemy_entry(reg.clone_as_enemy(reloaded_spear), PartySetupManager.SpawnLane.MID)
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+	_assert(bm.is_competitive_enemy_active() and bm.player_combat_units[0].unit_data.attack_pattern == CombatEnums.AttackPattern.LINE and bm.enemy_combat_units[0].unit_data.attack_pattern == CombatEnums.AttackPattern.LINE, "T02-09 Scenario E: Player & Competitive AI share identical Custom Attack Pattern rules")
+
+	# Cleanup T02-09 test configs
+	CombatEvents.normal_attack_resolved.disconnect(t09_cb)
+	ccm3.delete_config(spear_id, reg)
+	ccm3.delete_config((legacy_imp["unit"] as UnitData).unit_id, reg)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(spear_exp_path))
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

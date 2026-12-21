@@ -255,19 +255,92 @@ func _trigger_normal_attack_impact(target: Node2D) -> void:
 	else:
 		_deliver_normal_attack_damage(target)
 
+func get_collision_radius() -> float:
+	if unit_data != null:
+		return unit_data.get_collision_radius(battle_manager.config if battle_manager != null else null)
+	return battle_manager.config.unit_collision_radius if (battle_manager != null and battle_manager.config != null) else 38.0
+
 func _deliver_normal_attack_damage(target: Node2D) -> void:
 	if target == null or not is_instance_valid(target) or not target.is_alive() or battle_manager == null:
 		return
-	var dmg_mod: float = target.status_manager.get_incoming_damage_multiplier()
-	var res: DamageCalculator.DamageResult = battle_manager.damage_calculator.calculate(
-		get_effective_atk(),
-		1.0, # Normal Attack = 100% Skill Multiplier
-		unit_data.attack_type,
-		target.unit_data.defense_type,
-		dmg_mod
+
+	var resolved: Dictionary = NormalAttackPatternResolver.resolve(
+		self,
+		target,
+		battle_manager.get_all_combat_units(),
+		battle_manager.config
 	)
-	CombatEvents.hit_landed.emit(self, target, target.global_position + Vector2(0.0, -54.0), unit_data.attack_type, false)
-	target.apply_damage(self, res.final_damage, res.type_multiplier, unit_data.attack_type, false)
+	var primary_unit: Node2D = resolved.get("primary_target", null)
+	if primary_unit == null or not is_instance_valid(primary_unit) or not primary_unit.is_alive():
+		return
+
+	var primary_mult: float = maxf(0.0, unit_data.normal_primary_dmg_mult)
+	var secondary_mult: float = maxf(0.0, unit_data.normal_secondary_dmg_mult)
+	var eff_atk: float = get_effective_atk()
+
+	var p_mod: float = primary_unit.status_manager.get_incoming_damage_multiplier()
+	var p_res: DamageCalculator.DamageResult = battle_manager.damage_calculator.calculate(
+		eff_atk,
+		primary_mult,
+		unit_data.attack_type,
+		primary_unit.unit_data.defense_type,
+		p_mod
+	)
+	var primary_dmg: float = p_res.final_damage
+	var primary_pos_snap: Vector2 = primary_unit.global_position
+	CombatEvents.hit_landed.emit(self, primary_unit, primary_pos_snap + Vector2(0.0, -54.0), unit_data.attack_type, false)
+	primary_unit.apply_damage(self, primary_dmg, p_res.type_multiplier, unit_data.attack_type, false)
+
+	var total_dmg: float = primary_dmg
+	var sec_reports: Array = []
+	var sec_list: Array = resolved.get("secondary_targets", [])
+	for su in sec_list:
+		if su == null or not is_instance_valid(su) or not su.is_alive():
+			continue
+		var s_unit: Node2D = su
+		var s_pos_snap: Vector2 = s_unit.global_position
+		var s_dmg: float = 0.0
+		if secondary_mult > 0.0:
+			var s_mod: float = s_unit.status_manager.get_incoming_damage_multiplier()
+			var s_res: DamageCalculator.DamageResult = battle_manager.damage_calculator.calculate(
+				eff_atk,
+				secondary_mult,
+				unit_data.attack_type,
+				s_unit.unit_data.defense_type,
+				s_mod
+			)
+			s_dmg = s_res.final_damage
+			CombatEvents.hit_landed.emit(self, s_unit, s_pos_snap + Vector2(0.0, -48.0), unit_data.attack_type, false)
+			s_unit.apply_damage(self, s_dmg, s_res.type_multiplier, unit_data.attack_type, false)
+		total_dmg += s_dmg
+		sec_reports.append({
+			"unit": s_unit,
+			"name": s_unit.unit_data.display_name,
+			"damage": s_dmg,
+			"pos": s_pos_snap,
+		})
+
+	CombatEvents.normal_attack_resolved.emit({
+		"attacker": self,
+		"attacker_name": unit_data.display_name,
+		"attacker_id": unit_data.unit_id,
+		"attacker_faction": faction,
+		"pattern": resolved["pattern"],
+		"attacker_pos": resolved["attacker_pos"],
+		"primary_pos": primary_pos_snap,
+		"direction": resolved["direction"],
+		"arc_angle_deg": resolved["arc_angle_deg"],
+		"arc_range_px": resolved["arc_range_px"],
+		"line_length_px": resolved["line_length_px"],
+		"line_width_px": resolved["line_width_px"],
+		"splash_radius_px": resolved["splash_radius_px"],
+		"primary_target": primary_unit,
+		"primary_name": primary_unit.unit_data.display_name,
+		"primary_damage": primary_dmg,
+		"secondary_targets": sec_reports,
+		"targets_hit": 1 + sec_reports.size(),
+		"total_damage": total_dmg,
+	})
 
 func apply_damage(source: Node, raw_damage: float, type_multiplier: float, attack_type: CombatEnums.AttackType, is_skill: bool) -> void:
 	if not _alive:
@@ -406,6 +479,7 @@ func _build_visuals() -> void:
 	_weapon_pivot.facing_sign = _facing_sign
 	_weapon_pivot.position = Vector2(24.0 * _facing_sign * s, -39.0 * s)
 	_weapon_pivot.scale = Vector2.ONE * (1.50 * s)
+	_weapon_pivot.visible = (unit_data.unit_id != "test_slime")
 	_body_pivot.add_child(_weapon_pivot)
 
 	animator = SpriteAnimator2D.new()
@@ -485,6 +559,28 @@ class _ChibiPlaceholder2D extends Node2D:
 
 	func _draw() -> void:
 		if unit_data == null:
+			return
+		# Cute translucent Slime placeholder for T02-09 Slime Swarm Test
+		if unit_data.unit_id == "test_slime":
+			var jelly := unit_data.primary_color
+			var rim := unit_data.secondary_color
+			var body_pts := PackedVector2Array([
+				Vector2(-20, 0), Vector2(-22, -10), Vector2(-17, -23),
+				Vector2(-8, -30), Vector2(0, -32), Vector2(8, -30),
+				Vector2(17, -23), Vector2(22, -10), Vector2(20, 0)
+			])
+			draw_colored_polygon(body_pts, Color(jelly.r, jelly.g, jelly.b, 0.88))
+			var outline_pts := body_pts.duplicate()
+			outline_pts.append(body_pts[0])
+			draw_polyline(outline_pts, rim, 2.2, true)
+			# Highlight droplet
+			draw_circle(Vector2(-7.0 * facing_sign, -22.0), 4.0, Color(1, 1, 1, 0.45))
+			# Cute eyes facing forward
+			var ex := 6.0 * facing_sign
+			draw_circle(Vector2(ex - 4.5, -14.0), 2.5, Color("#1D1928"))
+			draw_circle(Vector2(ex + 4.5, -14.0), 2.5, Color("#1D1928"))
+			draw_circle(Vector2(ex - 5.2, -14.8), 0.9, Color.WHITE)
+			draw_circle(Vector2(ex + 3.8, -14.8), 0.9, Color.WHITE)
 			return
 		var f := facing_sign
 		var primary := unit_data.primary_color

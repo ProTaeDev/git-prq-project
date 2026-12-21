@@ -60,6 +60,12 @@ func _build_wildflowers() -> void:
 	nazuna.move_speed = 2.05
 	nazuna.attack_range = 1.75
 	nazuna.is_ranged_projectile = false
+	nazuna.weapon_type = CombatEnums.WeaponType.SWORD
+	nazuna.attack_pattern = CombatEnums.AttackPattern.ARC
+	nazuna.normal_primary_dmg_mult = 1.0
+	nazuna.normal_secondary_dmg_mult = 0.40
+	nazuna.normal_arc_angle_deg = 110.0
+	nazuna.normal_arc_range = 2.0
 	nazuna.ex_skill = nazuna_ex
 	_register_wildflower(nazuna)
 
@@ -107,6 +113,10 @@ func _build_wildflowers() -> void:
 	kanna.attack_range = 5.0
 	kanna.is_ranged_projectile = true
 	kanna.projectile_speed = 11.0
+	kanna.weapon_type = CombatEnums.WeaponType.BOW
+	kanna.attack_pattern = CombatEnums.AttackPattern.SINGLE
+	kanna.normal_primary_dmg_mult = 1.0
+	kanna.normal_secondary_dmg_mult = 0.0
 	kanna.ex_skill = kanna_ex
 	_register_wildflower(kanna)
 
@@ -149,6 +159,8 @@ func _build_wildflowers() -> void:
 	hitomi.defense_type = CombatEnums.DefenseType.LIGHT
 	hitomi.max_hp = 800.0
 	hitomi.atk = 130.0
+	hitomi.weapon_type = CombatEnums.WeaponType.STAFF
+	hitomi.attack_pattern = CombatEnums.AttackPattern.SINGLE
 	hitomi.ex_skill = hitomi_ex
 	hitomi.basic_skill = hitomi_basic
 	_register_wildflower(hitomi)
@@ -202,6 +214,10 @@ func _build_wildflowers() -> void:
 	sumire.attack_range = 4.2
 	sumire.is_ranged_projectile = true
 	sumire.projectile_speed = 9.5
+	sumire.weapon_type = CombatEnums.WeaponType.STAFF
+	sumire.attack_pattern = CombatEnums.AttackPattern.SINGLE
+	sumire.normal_primary_dmg_mult = 1.0
+	sumire.normal_secondary_dmg_mult = 0.0
 	sumire.ex_skill = sumire_ex
 	_register_wildflower(sumire)
 
@@ -241,6 +257,10 @@ func _build_wildflowers() -> void:
 	nadeshiko.attack_range = 1.1
 	nadeshiko.is_ranged_projectile = false
 	nadeshiko.visual_scale = 1.06
+	nadeshiko.weapon_type = CombatEnums.WeaponType.SHIELD
+	nadeshiko.attack_pattern = CombatEnums.AttackPattern.SINGLE
+	nadeshiko.normal_primary_dmg_mult = 1.0
+	nadeshiko.normal_secondary_dmg_mult = 0.0
 	nadeshiko.ex_skill = nadeshiko_ex
 	_register_wildflower(nadeshiko)
 
@@ -310,6 +330,15 @@ func _build_enemies() -> void:
 		CombatEnums.AttackType.MAGIC, CombatEnums.DefenseType.ARCANE,
 		1300.0, 105.0, 0.80, 1.5, 4.5, true, Color("#564787")
 	)
+	var slime := _make_enemy(
+		"test_slime", "Test Slime", CombatEnums.UnitClass.FIGHTER, CombatEnums.CombatPosition.FRONT,
+		CombatEnums.AttackType.NONE, CombatEnums.DefenseType.LIGHT,
+		220.0, 18.0, 0.90, 1.95, 0.85, false, Color("#58C9A6"), 0.56
+	)
+	slime.secondary_color = Color("#D8FFF1")
+	slime.collision_radius_px = 18.0
+	slime.attack_pattern = CombatEnums.AttackPattern.SINGLE
+	enemies_by_id["test_slime"] = slime
 
 func _make_enemy(
 	id: String, dname: String, uclass: CombatEnums.UnitClass, cpos: CombatEnums.CombatPosition,

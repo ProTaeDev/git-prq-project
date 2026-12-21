@@ -150,6 +150,22 @@ func respawn_enemies() -> void:
 	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
 
 func _spawn_enemy_wave() -> void:
+	# T02-09 Scope Amendment: PvE Slime Swarm Encounter Mode (separate from 6-slot Competitive AI rules!)
+	if party_setup.swarm_enabled and party_setup.swarm_enemy_template != null:
+		var positions: Array[Vector2] = party_setup.get_swarm_spawn_positions_2d(
+			party_setup.swarm_count,
+			party_setup.swarm_formation,
+			party_setup.swarm_seed
+		)
+		for idx in range(positions.size()):
+			var edata: UnitData = party_setup.swarm_enemy_template.clone_unit_data()
+			edata.faction = CombatEnums.Faction.ENEMY
+			edata.display_name = "%s #%d" % [party_setup.swarm_enemy_template.display_name, idx + 1]
+			var delay: float = float(idx % 6) * 0.03
+			var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, idx, positions[idx], delay)
+			enemy_combat_units.append(unit)
+		return
+
 	var e_total: int = party_setup.enemy_entries.size()
 	for idx in range(e_total):
 		var entry: PartySetupManager.EnemySpawnEntry = party_setup.enemy_entries[idx]
@@ -173,7 +189,7 @@ func _spawn_enemy_wave() -> void:
 		enemy_support_units.append(esup)
 
 func is_competitive_enemy_active() -> bool:
-	if party_setup == null:
+	if party_setup == null or party_setup.swarm_enabled:
 		return false
 	return party_setup.pvp_mode or party_setup.enemy_ai_profile == "COMPETITIVE"
 

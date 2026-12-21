@@ -45,6 +45,10 @@ var _pos_opt: OptionButton
 var _atk_opt: OptionButton
 var _def_opt: OptionButton
 var _ranged_chk: CheckBox
+var _weapon_opt: OptionButton
+var _apply_weapon_default_btn: Button
+var _pattern_opt: OptionButton
+var _pattern_rows: Dictionary = {} ## key -> Array[Control] for dynamic visibility per pattern
 var _num_fields: Dictionary = {} ## key -> LineEdit
 
 # Sub-dialogs
@@ -409,6 +413,69 @@ func _build_editor_form() -> void:
 	_add_num_field(stats_grid, "Attack Windup (s)", "attack_windup_time")
 	_add_num_field(stats_grid, "Attack Recovery (s)", "attack_recovery_time")
 
+	# --- SECTION 2B: NORMAL ATTACK PATTERN (T02-09 Experimental — No Max Targets) ---
+	_add_section_header("Normal Attack Pattern (Spatial Hit Detection — Unlimited Targets)")
+	var pat_top := HBoxContainer.new()
+	pat_top.add_theme_constant_override("separation", 8)
+	_form_vbox.add_child(pat_top)
+
+	pat_top.add_child(_make_field_label("Weapon Type"))
+	_weapon_opt = OptionButton.new()
+	_weapon_opt.custom_minimum_size = Vector2(118, 28)
+	for wt in [
+		CombatEnums.WeaponType.NONE,
+		CombatEnums.WeaponType.SWORD,
+		CombatEnums.WeaponType.RAPIER,
+		CombatEnums.WeaponType.SPEAR,
+		CombatEnums.WeaponType.BOW,
+		CombatEnums.WeaponType.FIST,
+		CombatEnums.WeaponType.HAMMER,
+		CombatEnums.WeaponType.STAFF,
+		CombatEnums.WeaponType.SHIELD,
+	]:
+		_weapon_opt.add_item(CombatEnums.weapon_type_name(wt), int(wt))
+	_weapon_opt.item_selected.connect(func(sel: int):
+		if _working_unit != null:
+			_working_unit.weapon_type = _weapon_opt.get_item_id(sel) as CombatEnums.WeaponType
+			_mark_unsaved()
+	)
+	pat_top.add_child(_weapon_opt)
+
+	_apply_weapon_default_btn = Button.new()
+	_apply_weapon_default_btn.text = "Use Weapon Default"
+	_apply_weapon_default_btn.custom_minimum_size = Vector2(138, 28)
+	_apply_weapon_default_btn.add_theme_font_size_override("font_size", 11)
+	_apply_weapon_default_btn.pressed.connect(_on_apply_weapon_default_pressed)
+	pat_top.add_child(_apply_weapon_default_btn)
+
+	pat_top.add_child(_make_field_label("Attack Pattern"))
+	_pattern_opt = OptionButton.new()
+	_pattern_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pattern_opt.custom_minimum_size = Vector2(130, 28)
+	for ap in [
+		CombatEnums.AttackPattern.SINGLE,
+		CombatEnums.AttackPattern.ARC,
+		CombatEnums.AttackPattern.LINE,
+		CombatEnums.AttackPattern.SPLASH,
+	]:
+		_pattern_opt.add_item(CombatEnums.attack_pattern_name(ap), int(ap))
+	_pattern_opt.item_selected.connect(_on_pattern_selected)
+	pat_top.add_child(_pattern_opt)
+
+	var pat_grid := GridContainer.new()
+	pat_grid.columns = 4
+	pat_grid.add_theme_constant_override("h_separation", 10)
+	pat_grid.add_theme_constant_override("v_separation", 6)
+	_form_vbox.add_child(pat_grid)
+
+	_add_pattern_num_field(pat_grid, "Primary Dmg Mult", "nap_primary_mult", "common")
+	_add_pattern_num_field(pat_grid, "Secondary Dmg Mult", "nap_secondary_mult", "secondary")
+	_add_pattern_num_field(pat_grid, "Arc Angle (deg)", "nap_arc_angle", "arc")
+	_add_pattern_num_field(pat_grid, "Arc Range (Units)", "nap_arc_range", "arc")
+	_add_pattern_num_field(pat_grid, "Line Length (Units)", "nap_line_length", "line")
+	_add_pattern_num_field(pat_grid, "Line Width (Units)", "nap_line_width", "line")
+	_add_pattern_num_field(pat_grid, "Splash Radius (Units)", "nap_splash_radius", "splash")
+
 	# --- SECTION 3: EX SKILL ---
 	_add_section_header("EX Skill Configuration")
 	var ex_grid := GridContainer.new()
@@ -453,6 +520,65 @@ func _add_num_field(grid: GridContainer, label_txt: String, key: String) -> void
 	le.text_changed.connect(func(_v: String): _mark_unsaved())
 	grid.add_child(le)
 	_num_fields[key] = le
+
+func _add_pattern_num_field(grid: GridContainer, label_txt: String, key: String, group_tag: String) -> void:
+	var lbl := _make_field_label(label_txt)
+	grid.add_child(lbl)
+	var le := LineEdit.new()
+	le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	le.custom_minimum_size = Vector2(0, 26)
+	le.add_theme_font_size_override("font_size", 12)
+	le.text_changed.connect(func(_v: String): _mark_unsaved())
+	grid.add_child(le)
+	_num_fields[key] = le
+	if not _pattern_rows.has(group_tag):
+		_pattern_rows[group_tag] = []
+	var arr: Array = _pattern_rows[group_tag]
+	arr.append(lbl)
+	arr.append(le)
+
+func _update_pattern_field_visibility(pat: CombatEnums.AttackPattern) -> void:
+	var vis_map := {
+		"common": true,
+		"secondary": pat != CombatEnums.AttackPattern.SINGLE,
+		"arc": pat == CombatEnums.AttackPattern.ARC,
+		"line": pat == CombatEnums.AttackPattern.LINE,
+		"splash": pat == CombatEnums.AttackPattern.SPLASH,
+	}
+	for grp in _pattern_rows.keys():
+		var show_grp: bool = bool(vis_map.get(grp, false))
+		for ctrl in _pattern_rows[grp]:
+			(ctrl as Control).visible = show_grp
+
+func _on_pattern_selected(sel: int) -> void:
+	if _working_unit == null:
+		return
+	var pat: CombatEnums.AttackPattern = _pattern_opt.get_item_id(sel) as CombatEnums.AttackPattern
+	_working_unit.attack_pattern = pat
+	_working_unit.normal_secondary_dmg_mult = CombatEnums.default_secondary_mult_for_pattern(pat)
+	_set_num_field("nap_secondary_mult", "%.2f" % _working_unit.normal_secondary_dmg_mult, _working_unit.is_custom_config)
+	_update_pattern_field_visibility(pat)
+	_mark_unsaved()
+
+func _on_apply_weapon_default_pressed() -> void:
+	if _working_unit == null or not _working_unit.is_custom_config:
+		return
+	var wt: CombatEnums.WeaponType = _weapon_opt.get_selected_id() as CombatEnums.WeaponType
+	var pat: CombatEnums.AttackPattern = CombatEnums.default_pattern_for_weapon(wt)
+	_working_unit.weapon_type = wt
+	_working_unit.attack_pattern = pat
+	_working_unit.normal_primary_dmg_mult = 1.0
+	_working_unit.normal_secondary_dmg_mult = CombatEnums.default_secondary_mult_for_pattern(pat)
+	_select_option_by_id(_pattern_opt, int(pat))
+	_set_num_field("nap_primary_mult", "%.2f" % _working_unit.normal_primary_dmg_mult, true)
+	_set_num_field("nap_secondary_mult", "%.2f" % _working_unit.normal_secondary_dmg_mult, true)
+	_update_pattern_field_visibility(pat)
+	_mark_unsaved()
+	_set_status("Applied experimental default for %s -> %s (secondary %.0f%%)." % [
+		CombatEnums.weapon_type_name(wt),
+		CombatEnums.attack_pattern_name(pat),
+		_working_unit.normal_secondary_dmg_mult * 100.0
+	], false)
 
 func _build_sub_dialogs() -> void:
 	# --- DELETE CONFIRMATION ---
@@ -661,6 +787,20 @@ func _populate_form_from_working() -> void:
 	_set_num_field("attack_windup_time", "%.2f" % u.attack_windup_time, editable)
 	_set_num_field("attack_recovery_time", "%.2f" % u.attack_recovery_time, editable)
 
+	_select_option_by_id(_weapon_opt, int(u.weapon_type))
+	_weapon_opt.disabled = not editable
+	_apply_weapon_default_btn.disabled = not editable
+	_select_option_by_id(_pattern_opt, int(u.attack_pattern))
+	_pattern_opt.disabled = not editable
+	_set_num_field("nap_primary_mult", "%.2f" % u.normal_primary_dmg_mult, editable)
+	_set_num_field("nap_secondary_mult", "%.2f" % u.normal_secondary_dmg_mult, editable)
+	_set_num_field("nap_arc_angle", "%.1f" % u.normal_arc_angle_deg, editable)
+	_set_num_field("nap_arc_range", "%.2f" % u.normal_arc_range, editable)
+	_set_num_field("nap_line_length", "%.2f" % u.normal_line_length, editable)
+	_set_num_field("nap_line_width", "%.2f" % u.normal_line_width, editable)
+	_set_num_field("nap_splash_radius", "%.2f" % u.normal_splash_radius, editable)
+	_update_pattern_field_visibility(u.attack_pattern)
+
 	var sk: SkillData = u.ex_skill
 	var has_sk := (sk != null)
 	_set_num_field("ex_cost", "%.1f" % (sk.cost if has_sk else 0.0), editable and has_sk)
@@ -708,7 +848,7 @@ func _read_form_into_working() -> Dictionary:
 
 	for k in _num_fields.keys():
 		var le: LineEdit = _num_fields[k]
-		if le.editable and not le.text.strip_edges().is_valid_float():
+		if le.visible and le.editable and not le.text.strip_edges().is_valid_float():
 			return { "ok": false, "error": "Invalid number in field '%s'." % k }
 
 	u.max_hp = float((_num_fields["max_hp"] as LineEdit).text)
@@ -719,6 +859,16 @@ func _read_form_into_working() -> Dictionary:
 	u.projectile_speed = float((_num_fields["projectile_speed"] as LineEdit).text)
 	u.attack_windup_time = float((_num_fields["attack_windup_time"] as LineEdit).text)
 	u.attack_recovery_time = float((_num_fields["attack_recovery_time"] as LineEdit).text)
+
+	u.weapon_type = _weapon_opt.get_selected_id() as CombatEnums.WeaponType
+	u.attack_pattern = _pattern_opt.get_selected_id() as CombatEnums.AttackPattern
+	u.normal_primary_dmg_mult = float((_num_fields["nap_primary_mult"] as LineEdit).text)
+	u.normal_secondary_dmg_mult = 0.0 if u.attack_pattern == CombatEnums.AttackPattern.SINGLE else float((_num_fields["nap_secondary_mult"] as LineEdit).text)
+	u.normal_arc_angle_deg = float((_num_fields["nap_arc_angle"] as LineEdit).text)
+	u.normal_arc_range = float((_num_fields["nap_arc_range"] as LineEdit).text)
+	u.normal_line_length = float((_num_fields["nap_line_length"] as LineEdit).text)
+	u.normal_line_width = float((_num_fields["nap_line_width"] as LineEdit).text)
+	u.normal_splash_radius = float((_num_fields["nap_splash_radius"] as LineEdit).text)
 
 	if u.ex_skill != null:
 		var sk: SkillData = u.ex_skill
@@ -804,9 +954,10 @@ func _refresh_library_list() -> void:
 
 		var tag_txt := "CUSTOM" if u.is_custom_config else "ORIG"
 		var sub_lbl := Label.new()
-		sub_lbl.text = "[%s] %s • %s • %s/%s" % [
+		sub_lbl.text = "[%s] %s • %s • %s • %s/%s" % [
 			tag_txt,
 			CombatEnums.unit_class_name(u.unit_class),
+			CombatEnums.attack_pattern_name(u.attack_pattern),
 			CombatEnums.combat_position_name(u.combat_position),
 			CombatEnums.attack_type_icon(u.attack_type),
 			CombatEnums.defense_type_name(u.defense_type).left(3).to_upper(),

@@ -60,6 +60,15 @@ var enemy_ai_profile: String = "UNIVERSAL"
 var active_enemy_preset_id: String = ""
 var active_enemy_preset_name: String = ""
 
+## PvE Slime Swarm Encounter Mode (T02-09 Scope Amendment — kept separate from PvP / Competitive AI 6-slot rules!)
+var swarm_enabled: bool = false
+var swarm_preset_id: String = ""
+var swarm_preset_name: String = ""
+var swarm_count: int = 15
+var swarm_formation: CombatEnums.SwarmFormation = CombatEnums.SwarmFormation.CLUSTERED
+var swarm_enemy_template: UnitData = null
+var swarm_seed: int = 202609
+
 func _init(battle_config: BattleConfig) -> void:
 	config = battle_config
 
@@ -377,3 +386,147 @@ func get_spawn_position_2d(
 				y = lerpf(y_min, y_max, t)
 
 	return Vector2(x, y)
+
+## Configures a PvE Slime Swarm Encounter without altering Player Party or Competitive AI Slot limits.
+func configure_swarm(
+	count: int,
+	formation: CombatEnums.SwarmFormation,
+	enemy_template: UnitData,
+	preset_name: String = "",
+	preset_id: String = ""
+) -> void:
+	swarm_enabled = true
+	swarm_count = clampi(count, 1, 50)
+	swarm_formation = formation
+	swarm_enemy_template = enemy_template
+	swarm_preset_id = preset_id
+	swarm_preset_name = preset_name if not preset_name.is_empty() else ("Custom Swarm (%d • %s)" % [swarm_count, CombatEnums.swarm_formation_name(formation)])
+	pvp_mode = false
+	enemy_ai_profile = "UNIVERSAL"
+
+func disable_swarm() -> void:
+	swarm_enabled = false
+	swarm_preset_id = ""
+	swarm_preset_name = ""
+
+## Returns metadata for the 4 built-in T02-09 Slime Swarm Test Presets.
+static func get_swarm_presets() -> Array[Dictionary]:
+	return [
+		{
+			"id": "swarm_01_small",
+			"name": "Slime Swarm 01 — Small Group",
+			"count": 5,
+			"formation": CombatEnums.SwarmFormation.CLUSTERED,
+			"desc": "5 Test Slimes • Clustered Formation",
+		},
+		{
+			"id": "swarm_02_dense",
+			"name": "Slime Swarm 02 — Dense Group",
+			"count": 15,
+			"formation": CombatEnums.SwarmFormation.CLUSTERED,
+			"desc": "15 Test Slimes • Clustered Formation (Arc / Splash showcase)",
+		},
+		{
+			"id": "swarm_03_linear",
+			"name": "Slime Swarm 03 — Linear Rush",
+			"count": 15,
+			"formation": CombatEnums.SwarmFormation.LINEAR,
+			"desc": "15 Test Slimes • Linear Formation (Spear Line showcase)",
+		},
+		{
+			"id": "swarm_04_mass",
+			"name": "Slime Swarm 04 — Mass Invasion",
+			"count": 30,
+			"formation": CombatEnums.SwarmFormation.SPREAD,
+			"desc": "30 Test Slimes • Multi-direction Invasion approaching Player",
+		},
+	]
+
+func apply_swarm_preset(preset_id: String, registry: GameDataRegistry) -> bool:
+	if registry == null or not registry.enemies_by_id.has("test_slime"):
+		return false
+	var slime_tpl: UnitData = registry.enemies_by_id["test_slime"]
+	for p in get_swarm_presets():
+		if str(p["id"]) == preset_id:
+			configure_swarm(
+				int(p["count"]),
+				int(p["formation"]) as CombatEnums.SwarmFormation,
+				slime_tpl,
+				str(p["name"]),
+				preset_id
+			)
+			return true
+	return false
+
+## Generates deterministic, non-overlapping 2D spawn coordinates for PvE Slime Swarm Formations.
+func get_swarm_spawn_positions_2d(count: int, formation: CombatEnums.SwarmFormation, seed_val: int = 202609) -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	var n: int = clampi(count, 1, 50)
+	var min_x: float = 95.0
+	var max_x: float = config.arena_max_x - 26.0
+	var min_y: float = config.arena_min_y + 24.0
+	var max_y: float = config.arena_max_y - 24.0
+	var mid_y: float = (min_y + max_y) * 0.5
+
+	match formation:
+		CombatEnums.SwarmFormation.CLUSTERED:
+			# Compact hex-like cluster centered around x=230, y=mid_y (tight spacing for Arc / Splash tests)
+			var rows: int = clampi(int(ceil(sqrt(float(n)))), 2, 6)
+			var cols: int = int(ceil(float(n) / float(rows)))
+			var step_x: float = 42.0
+			var step_y: float = 28.0
+			var start_x: float = clampf(210.0 - float(cols - 1) * step_x * 0.35, min_x, max_x - float(cols) * step_x)
+			var start_y: float = mid_y - float(rows - 1) * step_y * 0.5
+			for i in range(n):
+				var r: int = i % rows
+				var c: int = i / rows
+				var stagger_x: float = 16.0 if (r % 2 == 1) else 0.0
+				var px: float = clampf(start_x + float(c) * step_x + stagger_x, min_x, max_x)
+				var py: float = clampf(start_y + float(r) * step_y, min_y, max_y)
+				positions.append(Vector2(px, py))
+
+		CombatEnums.SwarmFormation.LINEAR:
+			# Aligned along the Player->Enemy attack vector (ideal for Spear Line piercing tests!)
+			var per_file: int = mini(n, 10)
+			var files: int = int(ceil(float(n) / float(per_file)))
+			var span_x: float = max_x - 135.0
+			var step_x: float = minf(42.0, span_x / maxf(1.0, float(per_file - 1)))
+			for i in range(n):
+				var f_idx: int = i / per_file
+				var c_idx: int = i % per_file
+				var y_off: float = (float(f_idx) - float(files - 1) * 0.5) * 26.0
+				var px: float = clampf(135.0 + float(c_idx) * step_x + float(f_idx) * 14.0, min_x, max_x)
+				var py: float = clampf(mid_y + y_off, min_y, max_y)
+				positions.append(Vector2(px, py))
+
+		CombatEnums.SwarmFormation.SPREAD:
+			# Wide multi-direction formation spanning top/mid/bot lanes & depth waves
+			var lanes: int = clampi(int(ceil(sqrt(float(n) * 1.4))), 3, 7)
+			var cols: int = int(ceil(float(n) / float(lanes)))
+			for i in range(n):
+				var lane: int = i % lanes
+				var col: int = i / lanes
+				var t_y: float = float(lane) / maxf(1.0, float(lanes - 1))
+				var t_x: float = float(col) / maxf(1.0, float(cols - 1)) if cols > 1 else 0.25
+				var px: float = clampf(lerpf(115.0, max_x, t_x) + (18.0 if lane % 2 == 1 else 0.0), min_x, max_x)
+				var py: float = clampf(lerpf(min_y, max_y, t_y), min_y, max_y)
+				positions.append(Vector2(px, py))
+
+		CombatEnums.SwarmFormation.RANDOM:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = seed_val
+			for i in range(n):
+				var best_p := Vector2(rng.randf_range(120.0, max_x), rng.randf_range(min_y, max_y))
+				for _attempt in range(8):
+					var cand := Vector2(rng.randf_range(120.0, max_x), rng.randf_range(min_y, max_y))
+					var too_close := false
+					for prev in positions:
+						if prev.distance_to(cand) < 34.0:
+							too_close = true
+							break
+					if not too_close:
+						best_p = cand
+						break
+				positions.append(best_p)
+
+	return positions

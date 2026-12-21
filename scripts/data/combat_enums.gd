@@ -50,6 +50,32 @@ enum DefenseType {
 	ARCANE,
 }
 
+enum AttackPattern {
+	SINGLE,
+	ARC,
+	LINE,
+	SPLASH,
+}
+
+enum WeaponType {
+	NONE,
+	SWORD,
+	RAPIER,
+	SPEAR,
+	BOW,
+	FIST,
+	HAMMER,
+	STAFF,
+	SHIELD,
+}
+
+enum SwarmFormation {
+	CLUSTERED,
+	LINEAR,
+	SPREAD,
+	RANDOM,
+}
+
 enum SkillCategory {
 	EX,
 	BASIC,
@@ -192,3 +218,50 @@ static func unit_class_name(c: UnitClass) -> String:
 		UnitClass.HEALER: return "Healer"
 		UnitClass.BOSS: return "Boss"
 		_: return "Unit"
+
+static func attack_pattern_name(p: AttackPattern) -> String:
+	match p:
+		AttackPattern.SINGLE: return "Single"
+		AttackPattern.ARC: return "Arc"
+		AttackPattern.LINE: return "Line"
+		AttackPattern.SPLASH: return "Splash"
+		_: return "Single"
+
+static func weapon_type_name(w: WeaponType) -> String:
+	match w:
+		WeaponType.SWORD: return "Sword"
+		WeaponType.RAPIER: return "Rapier"
+		WeaponType.SPEAR: return "Spear"
+		WeaponType.BOW: return "Bow"
+		WeaponType.FIST: return "Fist"
+		WeaponType.HAMMER: return "Hammer"
+		WeaponType.STAFF: return "Staff"
+		WeaponType.SHIELD: return "Shield"
+		_: return "None"
+
+static func swarm_formation_name(f: SwarmFormation) -> String:
+	match f:
+		SwarmFormation.CLUSTERED: return "Clustered"
+		SwarmFormation.LINEAR: return "Linear"
+		SwarmFormation.SPREAD: return "Spread"
+		SwarmFormation.RANDOM: return "Random"
+		_: return "Clustered"
+
+## Experimental Default Weapon -> Pattern mapping (T02-09 Sec 4; NOT hardcoded to weapon!)
+static func default_pattern_for_weapon(w: WeaponType) -> AttackPattern:
+	match w:
+		WeaponType.SWORD: return AttackPattern.ARC
+		WeaponType.RAPIER: return AttackPattern.SINGLE
+		WeaponType.SPEAR: return AttackPattern.LINE
+		WeaponType.BOW: return AttackPattern.SINGLE
+		WeaponType.FIST: return AttackPattern.SINGLE
+		WeaponType.HAMMER: return AttackPattern.SPLASH
+		_: return AttackPattern.SINGLE
+
+## Experimental Default Secondary Damage Multiplier per Attack Pattern (T02-09 Sec 7)
+static func default_secondary_mult_for_pattern(p: AttackPattern) -> float:
+	match p:
+		AttackPattern.ARC: return 0.40
+		AttackPattern.LINE: return 0.50
+		AttackPattern.SPLASH: return 0.50
+		_: return 0.0

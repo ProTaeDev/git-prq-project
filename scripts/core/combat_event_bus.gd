@@ -8,6 +8,7 @@ signal battle_state_changed(new_state: CombatEnums.BattleState)
 
 signal attack_started(attacker: Node, target: Node)
 signal attack_impact(attacker: Node, target: Node)
+signal normal_attack_resolved(report: Dictionary)
 signal projectile_launched(source: Node, target: Node, start_pos: Vector2, target_pos: Vector2, color: Color, speed: float, is_skill: bool)
 signal skill_scene_started(caster: Node, skill: SkillData, duration: float)
 signal skill_scene_updated(progress: float)

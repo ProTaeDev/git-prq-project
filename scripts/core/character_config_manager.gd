@@ -86,6 +86,17 @@ func serialize_unit(u: UnitData) -> Dictionary:
 			"attack_execution_time": u.attack_execution_time,
 			"attack_recovery_time": u.attack_recovery_time,
 		},
+		"normal_attack_pattern": {
+			"weapon_type": int(u.weapon_type),
+			"attack_pattern": int(u.attack_pattern),
+			"primary_damage_multiplier": u.normal_primary_dmg_mult,
+			"secondary_damage_multiplier": u.normal_secondary_dmg_mult,
+			"arc_angle_deg": u.normal_arc_angle_deg,
+			"arc_range": u.normal_arc_range,
+			"line_length": u.normal_line_length,
+			"line_width": u.normal_line_width,
+			"splash_radius": u.normal_splash_radius,
+		},
 		"ex_skill": ex_dict,
 	}
 
@@ -140,6 +151,29 @@ func validate_config_dict(d: Dictionary, registry: GameDataRegistry, allow_origi
 		if float(ex.get("recovery_time", 0.1)) < 0.05:
 			errs.append("Recovery Time must be >= 0.05s.")
 
+	# Optional section (backward compatible with pre-T02-09 configs)
+	var nap_v = d.get("normal_attack_pattern", null)
+	if nap_v is Dictionary and not (nap_v as Dictionary).is_empty():
+		var nap: Dictionary = nap_v
+		if float(nap.get("primary_damage_multiplier", 1.0)) < 0.0:
+			errs.append("Primary Damage Multiplier must be >= 0.")
+		if float(nap.get("secondary_damage_multiplier", 0.0)) < 0.0:
+			errs.append("Secondary Damage Multiplier must be >= 0.")
+		var pat: int = int(nap.get("attack_pattern", int(CombatEnums.AttackPattern.SINGLE)))
+		if pat == int(CombatEnums.AttackPattern.ARC):
+			if float(nap.get("arc_angle_deg", 110.0)) <= 0.0 or float(nap.get("arc_angle_deg", 110.0)) > 360.0:
+				errs.append("Arc Angle must be between 1 and 360 deg.")
+			if float(nap.get("arc_range", 2.0)) <= 0.0:
+				errs.append("Arc Range must be > 0.")
+		elif pat == int(CombatEnums.AttackPattern.LINE):
+			if float(nap.get("line_length", 3.2)) <= 0.0:
+				errs.append("Line Length must be > 0.")
+			if float(nap.get("line_width", 0.9)) <= 0.0:
+				errs.append("Line Width must be > 0.")
+		elif pat == int(CombatEnums.AttackPattern.SPLASH):
+			if float(nap.get("splash_radius", 1.6)) <= 0.0:
+				errs.append("Splash Radius must be > 0.")
+
 	return errs
 
 ## Hydrates a Custom UnitData from JSON by deep-cloning the Base Character (inheriting all assets!)
@@ -179,6 +213,25 @@ func deserialize_to_unit(d: Dictionary, registry: GameDataRegistry) -> Dictionar
 	unit.attack_windup_time = float(st.get("attack_windup_time", unit.attack_windup_time))
 	unit.attack_execution_time = float(st.get("attack_execution_time", unit.attack_execution_time))
 	unit.attack_recovery_time = float(st.get("attack_recovery_time", unit.attack_recovery_time))
+
+	# T02-09 Normal Attack Pattern (Backward Compatibility: old configs without this block default to SINGLE!)
+	var nap_v = d.get("normal_attack_pattern", null)
+	if nap_v is Dictionary and not (nap_v as Dictionary).is_empty():
+		var nap: Dictionary = nap_v
+		if nap.has("weapon_type"):
+			unit.weapon_type = int(nap["weapon_type"]) as CombatEnums.WeaponType
+		unit.attack_pattern = int(nap.get("attack_pattern", int(CombatEnums.AttackPattern.SINGLE))) as CombatEnums.AttackPattern
+		unit.normal_primary_dmg_mult = float(nap.get("primary_damage_multiplier", 1.0))
+		unit.normal_secondary_dmg_mult = float(nap.get("secondary_damage_multiplier", 0.0))
+		unit.normal_arc_angle_deg = float(nap.get("arc_angle_deg", unit.normal_arc_angle_deg))
+		unit.normal_arc_range = float(nap.get("arc_range", unit.normal_arc_range))
+		unit.normal_line_length = float(nap.get("line_length", unit.normal_line_length))
+		unit.normal_line_width = float(nap.get("line_width", unit.normal_line_width))
+		unit.normal_splash_radius = float(nap.get("splash_radius", unit.normal_splash_radius))
+	else:
+		unit.attack_pattern = CombatEnums.AttackPattern.SINGLE
+		unit.normal_primary_dmg_mult = 1.0
+		unit.normal_secondary_dmg_mult = 0.0
 
 	var ex: Dictionary = d.get("ex_skill", {}) if (d.get("ex_skill", null) is Dictionary) else {}
 	if unit.ex_skill != null and not ex.is_empty():
@@ -326,6 +379,15 @@ func reset_to_original(custom_unit: UnitData, registry: GameDataRegistry) -> boo
 	custom_unit.attack_windup_time = fresh.attack_windup_time
 	custom_unit.attack_execution_time = fresh.attack_execution_time
 	custom_unit.attack_recovery_time = fresh.attack_recovery_time
+	custom_unit.weapon_type = fresh.weapon_type
+	custom_unit.attack_pattern = fresh.attack_pattern
+	custom_unit.normal_primary_dmg_mult = fresh.normal_primary_dmg_mult
+	custom_unit.normal_secondary_dmg_mult = fresh.normal_secondary_dmg_mult
+	custom_unit.normal_arc_angle_deg = fresh.normal_arc_angle_deg
+	custom_unit.normal_arc_range = fresh.normal_arc_range
+	custom_unit.normal_line_length = fresh.normal_line_length
+	custom_unit.normal_line_width = fresh.normal_line_width
+	custom_unit.normal_splash_radius = fresh.normal_splash_radius
 	custom_unit.ex_skill = fresh.ex_skill
 	return true
 

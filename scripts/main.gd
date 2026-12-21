@@ -10,6 +10,7 @@ var character_config_manager: CharacterConfigManager
 var battlefield: Battlefield2D
 var battle_manager: BattleManager
 var targeting_visuals: SkillTargetingVisuals
+var attack_pattern_overlay: AttackPatternDebugOverlay
 var vfx_controller: VFXController
 var bgm_controller: BGMController
 var pre_battle_ui: PreBattleUI
@@ -39,6 +40,11 @@ func _ready() -> void:
 	battlefield.add_child(targeting_visuals)
 	targeting_visuals.setup(registry.config)
 
+	attack_pattern_overlay = AttackPatternDebugOverlay.new()
+	attack_pattern_overlay.name = "AttackPatternDebugOverlay"
+	battlefield.add_child(attack_pattern_overlay)
+	attack_pattern_overlay.setup(registry.config)
+
 	vfx_controller = VFXController.new()
 	vfx_controller.name = "VFXController"
 	add_child(vfx_controller)
@@ -64,6 +70,7 @@ func _ready() -> void:
 	battle_ui.name = "BattleUI"
 	ui_layer.add_child(battle_ui)
 	battle_ui.setup(battle_manager, battlefield)
+	battle_ui.set_pattern_debug_overlay(attack_pattern_overlay)
 	battle_ui.visible = false
 	battle_ui.retry_requested.connect(_on_retry_battle)
 	battle_ui.return_to_party_requested.connect(_on_return_to_party)
@@ -104,6 +111,7 @@ func _on_start_battle(stage: StageData, _game_mode: CombatEnums.GameMode) -> voi
 	_current_stage = stage
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
+	attack_pattern_overlay.clear_all()
 	pre_battle_ui.visible = false
 	battle_ui.show_for_battle(stage)
 	battle_manager.start_battle(stage)
@@ -112,6 +120,7 @@ func _on_retry_battle() -> void:
 	if _current_stage != null:
 		vfx_controller.clear_all()
 		targeting_visuals.hide_all()
+		attack_pattern_overlay.clear_all()
 		battle_ui.show_for_battle(_current_stage)
 		battle_manager.start_battle(_current_stage)
 
@@ -125,6 +134,7 @@ func _on_bgm_seek_near_end() -> void:
 func _on_return_to_party() -> void:
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
+	attack_pattern_overlay.clear_all()
 	battle_manager.stop_to_pre_battle()
 	battle_ui.visible = false
 	pre_battle_ui.visible = true

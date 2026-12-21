@@ -74,6 +74,8 @@ var _pending_delete_preset_id: String = ""
 
 # Playable Character Editor & Config Library Modal (T02-08)
 var _char_editor_modal: CharacterEditorModal
+# PvE Slime Swarm Encounter Modal (T02-09 Scope Amendment)
+var _swarm_modal: SlimeSwarmModal
 
 func setup(
 	p_config: BattleConfig,
@@ -387,6 +389,18 @@ func _build_ui() -> void:
 	intel_hdr.add_theme_color_override("font_color", Color("#E8929E"))
 	intel_hdr_row.add_child(intel_hdr)
 
+	var swarm_btn := Button.new()
+	swarm_btn.text = "Slime Swarm"
+	swarm_btn.custom_minimum_size = Vector2(100, 26)
+	var sw_st := StyleBoxFlat.new()
+	sw_st.bg_color = Color("#1F4D40")
+	sw_st.set_border_width_all(1)
+	sw_st.border_color = Color("#39A882")
+	sw_st.set_corner_radius_all(6)
+	swarm_btn.add_theme_stylebox_override("normal", sw_st)
+	swarm_btn.pressed.connect(_open_swarm_modal)
+	intel_hdr_row.add_child(swarm_btn)
+
 	_enemy_setup_btn = Button.new()
 	_enemy_setup_btn.text = "Edit Enemies"
 	_enemy_setup_btn.custom_minimum_size = Vector2(112, 26)
@@ -430,9 +444,19 @@ func _build_ui() -> void:
 	_char_editor_modal.library_changed.connect(refresh_view)
 	_char_editor_modal.character_applied.connect(func(_u: UnitData): refresh_view())
 
+	_swarm_modal = SlimeSwarmModal.new()
+	_swarm_modal.name = "SlimeSwarmModal"
+	add_child(_swarm_modal)
+	_swarm_modal.setup(registry, party_setup)
+	_swarm_modal.swarm_changed.connect(refresh_view)
+
 func _open_character_editor(unit: UnitData = null) -> void:
 	if _char_editor_modal != null:
 		_char_editor_modal.open_for_character(unit)
+
+func _open_swarm_modal() -> void:
+	if _swarm_modal != null:
+		_swarm_modal.open_modal()
 
 func _make_surface_panel() -> PanelContainer:
 	var p := PanelContainer.new()
@@ -610,6 +634,8 @@ func _select_stage(index: int) -> void:
 	if index < 0 or index >= stages.size():
 		return
 	current_stage_index = index
+	if party_setup != null:
+		party_setup.disable_swarm()
 	stage_changed.emit(stages[current_stage_index])
 	refresh_view()
 
@@ -619,6 +645,7 @@ func _on_toggle_mode() -> void:
 	refresh_view()
 
 func _on_toggle_pvp() -> void:
+	party_setup.disable_swarm()
 	party_setup.pvp_mode = not party_setup.pvp_mode
 	if party_setup.pvp_mode and registry != null:
 		party_setup.enemy_ai_profile = "COMPETITIVE"
@@ -775,13 +802,19 @@ func refresh_view() -> void:
 		])
 	for es in party_setup.enemy_support_slots:
 		enemy_parts.append("%s [Support]" % es.display_name)
-	if enemy_parts.is_empty():
-		_enemy_intel_label.text = "No enemies configured — click 'Edit Enemies' to add at least 1 enemy."
+	if party_setup.swarm_enabled:
+		_enemy_intel_label.text = "[PvE SLIME SWARM • %s]\n%d× Test Slime • Formation: %s (No Max Targets spatial test)" % [
+			party_setup.swarm_preset_name,
+			party_setup.swarm_count,
+			CombatEnums.swarm_formation_name(party_setup.swarm_formation),
+		]
+	elif enemy_parts.is_empty():
+		_enemy_intel_label.text = "No enemies configured — click 'Edit Enemies' or 'Slime Swarm'."
 	else:
 		var preset_tag := ("Preset: %s  |  " % party_setup.active_enemy_preset_name) if not party_setup.active_enemy_preset_name.is_empty() else ""
 		var mode_tag := "[%sAI: %s]\n" % [preset_tag, party_setup.enemy_ai_profile]
 		_enemy_intel_label.text = "%sEnemies (%d): %s" % [mode_tag, party_setup.enemy_entries.size(), ", ".join(enemy_parts)]
-	_start_btn.disabled = (party_setup.get_player_combat_count() <= 0 or party_setup.enemy_entries.is_empty())
+	_start_btn.disabled = (party_setup.get_player_combat_count() <= 0 or (not party_setup.swarm_enabled and party_setup.enemy_entries.is_empty()))
 
 func _make_ordered_combat_slot(u: UnitData, idx: int, filled_count: int) -> PanelContainer:
 	var panel := PanelContainer.new()
