@@ -17,6 +17,8 @@ extends Resource
 @export var primary_color: Color = Color("#25966B")
 @export var secondary_color: Color = Color("#F0F1ED")
 @export var visual_scale: float = 1.0
+@export var custom_model_scene_path: String = "" ## Optional .glb / .tscn path (e.g. res://assets/models/nazuna.glb)
+@export var custom_model_script: Script = null   ## Optional procedural 3D model builder fallback
 
 @export_group("Combat Types")
 @export var attack_type: CombatEnums.AttackType = CombatEnums.AttackType.SLASH

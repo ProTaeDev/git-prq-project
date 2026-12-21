@@ -72,6 +72,8 @@ func _build_wildflowers() -> void:
 	nazuna.is_initial_party = true
 	nazuna.primary_color = Color("#25966B")
 	nazuna.secondary_color = Color("#F0F1ED")
+	nazuna.custom_model_scene_path = "res://assets/models/nazuna.glb"
+	nazuna.custom_model_script = Nazuna3DModel
 	nazuna.attack_type = CombatEnums.AttackType.SLASH
 	nazuna.defense_type = CombatEnums.DefenseType.MEDIUM
 	nazuna.max_hp = 1250.0

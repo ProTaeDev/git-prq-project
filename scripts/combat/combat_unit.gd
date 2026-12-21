@@ -23,6 +23,7 @@ var _body_pivot: Node3D
 var _weapon_pivot: Node3D
 var _body_mesh: MeshInstance3D
 var _body_mat: StandardMaterial3D
+var _flash_materials: Array[StandardMaterial3D] = []
 var _shield_mesh: MeshInstance3D
 var _slow_ring: MeshInstance3D
 var _highlight_ring: MeshInstance3D
@@ -364,12 +365,14 @@ func _update_visual_states(battle_delta: float) -> void:
 	# Hit flash
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer -= battle_delta
-		if _body_mat != null:
-			_body_mat.emission_enabled = _hit_flash_timer > 0.0
-			_body_mat.emission = Color.WHITE
-			_body_mat.emission_energy_multiplier = 1.4
-	elif _body_mat != null and _body_mat.emission_enabled:
-		_body_mat.emission_enabled = false
+		var active_flash := _hit_flash_timer > 0.0
+		for fm in _flash_materials:
+			fm.emission_enabled = active_flash
+			fm.emission = Color.WHITE
+			fm.emission_energy_multiplier = 1.2
+	elif not _flash_materials.is_empty() and _flash_materials[0].emission_enabled:
+		for fm in _flash_materials:
+			fm.emission_enabled = false
 
 	# Drive procedural Functional Combat Animation (M03C)
 	if animator != null:
@@ -388,67 +391,102 @@ func _build_visuals() -> void:
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
 
-	_body_pivot = Node3D.new()
-	_body_pivot.name = "BodyPivot"
-	_visual_root.add_child(_body_pivot)
-
+	_flash_materials.clear()
 	var s: float = unit_data.visual_scale
-
-	# Stylized Anime-proportioned placeholder: torso/cloak + head + accent + class weapon
-	_body_mesh = MeshInstance3D.new()
-	var body_cap := CapsuleMesh.new()
-	body_cap.radius = 0.34 * s
-	body_cap.height = 1.18 * s
-	_body_mesh.mesh = body_cap
-	_body_mesh.position = Vector3(0.0, 0.72 * s, 0.0)
-	_body_mat = StandardMaterial3D.new()
-	_body_mat.albedo_color = unit_data.primary_color
-	_body_mat.roughness = 0.45
-	_body_mesh.material_override = _body_mat
-	_body_pivot.add_child(_body_mesh)
-
-	# Head sphere
-	var head := MeshInstance3D.new()
-	var head_sphere := SphereMesh.new()
-	head_sphere.radius = 0.27 * s
-	head_sphere.height = 0.54 * s
-	head.mesh = head_sphere
-	head.position = Vector3(0.0, 1.48 * s, 0.0)
-	var head_mat := StandardMaterial3D.new()
-	head_mat.albedo_color = unit_data.secondary_color
-	head_mat.roughness = 0.35
-	head.material_override = head_mat
-	_body_pivot.add_child(head)
-
-	# Hair/hood crest (Primary Color)
-	var crest := MeshInstance3D.new()
-	var crest_box := BoxMesh.new()
-	crest_box.size = Vector3(0.42 * s, 0.22 * s, 0.44 * s)
-	crest.mesh = crest_box
-	crest.position = Vector3(0.0, 1.66 * s, -0.04 * s)
-	var crest_mat := StandardMaterial3D.new()
-	crest_mat.albedo_color = unit_data.primary_color.darkened(0.12)
-	crest.material_override = crest_mat
-	_body_pivot.add_child(crest)
 
 	# Base faction ring (stays grounded on VisualRoot)
 	var base_ring := MeshInstance3D.new()
 	var base_cyl := CylinderMesh.new()
-	base_cyl.top_radius = 0.52 * s
-	base_cyl.bottom_radius = 0.56 * s
+	base_cyl.top_radius = 0.56 * s
+	base_cyl.bottom_radius = 0.60 * s
 	base_cyl.height = 0.05
 	base_ring.mesh = base_cyl
-	base_ring.position = Vector3(0.0, 0.03, 0.0)
+	base_ring.position = Vector3(0.0, 0.025, 0.0)
 	var base_mat := StandardMaterial3D.new()
 	base_mat.albedo_color = Color("#25966B") if faction == CombatEnums.Faction.PLAYER else Color("#C84B5A")
 	base_mat.roughness = 0.6
 	base_ring.material_override = base_mat
 	_visual_root.add_child(base_ring)
 
-	# Class weapon silhouette (attached to WeaponPivot under BodyPivot for crisp swing animations)
-	_build_weapon_prop(s)
-	animator = UnitAnimator.new()
-	animator.setup(_body_pivot, _weapon_pivot, unit_data.unit_class)
+	var loaded_glb := false
+	if not unit_data.custom_model_scene_path.is_empty() and ResourceLoader.exists(unit_data.custom_model_scene_path):
+		var packed := load(unit_data.custom_model_scene_path) as PackedScene
+		if packed != null:
+			_body_pivot = Node3D.new()
+			_body_pivot.name = "BodyPivot"
+			_visual_root.add_child(_body_pivot)
+			var inst := packed.instantiate() as Node3D
+			if inst != null:
+				inst.name = "ImportedGLB"
+				_body_pivot.add_child(inst)
+				_normalize_imported_model(inst, 2.05 * s)
+				_apply_toon_style_to_imported_model(inst)
+				animator = UnitAnimator.new()
+				animator.setup(_body_pivot, null, unit_data.unit_class)
+				loaded_glb = true
+
+	if loaded_glb:
+		pass
+	elif unit_data.custom_model_script != null:
+		var model_node: Node3D = unit_data.custom_model_script.new()
+		model_node.name = "CustomModel"
+		_visual_root.add_child(model_node)
+		var rig: Dictionary = model_node.build(s)
+		_body_pivot = rig.get("body_pivot", model_node)
+		_weapon_pivot = rig.get("weapon_pivot", null)
+		var custom_flashes: Array = rig.get("flash_materials", [])
+		for fm in custom_flashes:
+			if fm is StandardMaterial3D:
+				_flash_materials.append(fm)
+		animator = UnitAnimator.new()
+		animator.setup(_body_pivot, _weapon_pivot, unit_data.unit_class, rig)
+	else:
+		_body_pivot = Node3D.new()
+		_body_pivot.name = "BodyPivot"
+		_visual_root.add_child(_body_pivot)
+
+		# Stylized Anime-proportioned placeholder: torso/cloak + head + accent + class weapon
+		_body_mesh = MeshInstance3D.new()
+		var body_cap := CapsuleMesh.new()
+		body_cap.radius = 0.34 * s
+		body_cap.height = 1.18 * s
+		_body_mesh.mesh = body_cap
+		_body_mesh.position = Vector3(0.0, 0.72 * s, 0.0)
+		_body_mat = StandardMaterial3D.new()
+		_body_mat.albedo_color = unit_data.primary_color
+		_body_mat.roughness = 0.45
+		_body_mesh.material_override = _body_mat
+		_body_pivot.add_child(_body_mesh)
+		_flash_materials.append(_body_mat)
+
+		# Head sphere
+		var head := MeshInstance3D.new()
+		var head_sphere := SphereMesh.new()
+		head_sphere.radius = 0.27 * s
+		head_sphere.height = 0.54 * s
+		head.mesh = head_sphere
+		head.position = Vector3(0.0, 1.48 * s, 0.0)
+		var head_mat := StandardMaterial3D.new()
+		head_mat.albedo_color = unit_data.secondary_color
+		head_mat.roughness = 0.35
+		head.material_override = head_mat
+		_body_pivot.add_child(head)
+
+		# Hair/hood crest (Primary Color)
+		var crest := MeshInstance3D.new()
+		var crest_box := BoxMesh.new()
+		crest_box.size = Vector3(0.42 * s, 0.22 * s, 0.44 * s)
+		crest.mesh = crest_box
+		crest.position = Vector3(0.0, 1.66 * s, -0.04 * s)
+		var crest_mat := StandardMaterial3D.new()
+		crest_mat.albedo_color = unit_data.primary_color.darkened(0.12)
+		crest.material_override = crest_mat
+		_body_pivot.add_child(crest)
+
+		# Class weapon silhouette (attached to WeaponPivot under BodyPivot for crisp swing animations)
+		_build_weapon_prop(s)
+		animator = UnitAnimator.new()
+		animator.setup(_body_pivot, _weapon_pivot, unit_data.unit_class)
 
 	# Shield energy dome (hidden until shielded)
 	_shield_mesh = MeshInstance3D.new()
@@ -596,3 +634,57 @@ func _build_weapon_prop(s: float) -> void:
 
 	weapon.material_override = w_mat
 	_weapon_pivot.add_child(weapon)
+
+## Applies clean Anime Toon shading to imported .glb materials (preserving their embedded baseColorTexture)
+## and registers them for hit-flash feedback.
+func _apply_toon_style_to_imported_model(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		var mesh := mi.mesh
+		if mesh != null:
+			for surf_idx in range(mesh.get_surface_count()):
+				var mat := mi.get_active_material(surf_idx)
+				if mat is StandardMaterial3D:
+					var dup := mat.duplicate() as StandardMaterial3D
+					dup.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+					dup.specular_mode = BaseMaterial3D.SPECULAR_TOON
+					dup.roughness = 0.78
+					dup.metallic = 0.0
+					mi.set_surface_override_material(surf_idx, dup)
+					_flash_materials.append(dup)
+	for child in node.get_children():
+		_apply_toon_style_to_imported_model(child)
+
+## Auto-scales and grounds any imported .glb/.tscn character model so its feet sit at y=0
+## and its height matches our ~1.95m Semi-Chibi battlefield scale.
+func _normalize_imported_model(model_root: Node3D, target_height: float) -> void:
+	var aabb := _compute_combined_aabb(model_root)
+	if aabb.size.y > 0.001:
+		var scale_factor := target_height / aabb.size.y
+		model_root.scale = Vector3.ONE * scale_factor
+		# Ground bottom of model to y = 0.04 (above faction base ring)
+		model_root.position = Vector3(
+			-aabb.get_center().x * scale_factor,
+			-aabb.position.y * scale_factor + 0.04,
+			-aabb.get_center().z * scale_factor
+		)
+
+func _compute_combined_aabb(node: Node) -> AABB:
+	var result := AABB()
+	var has_aabb := false
+	if node is VisualInstance3D:
+		var local_aabb: AABB = (node as VisualInstance3D).get_aabb()
+		if local_aabb.size.length_squared() > 0.0001:
+			result = (node as Node3D).transform * local_aabb
+			has_aabb = true
+	for child in node.get_children():
+		var child_aabb := _compute_combined_aabb(child)
+		if child_aabb.size.length_squared() > 0.0001:
+			if child is Node3D:
+				child_aabb = (child as Node3D).transform * child_aabb
+			if has_aabb:
+				result = result.merge(child_aabb)
+			else:
+				result = child_aabb
+				has_aabb = true
+	return result

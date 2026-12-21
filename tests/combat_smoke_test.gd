@@ -129,6 +129,9 @@ func _run_tests() -> void:
 			"nazuna": nazuna_unit = u
 			"kanna": kanna_unit = u
 	var hitomi_unit: SupportUnit = bm.player_support_units[0]
+	var glb_node: Node = nazuna_unit._body_pivot.get_node_or_null("ImportedGLB")
+	_assert(glb_node != null, "Nazuna loaded ImportedGLB from assets/models/nazuna.glb")
+	_assert(not nazuna_unit._flash_materials.is_empty() and nazuna_unit._flash_materials[0].albedo_texture != null, "ImportedGLB loaded with embedded color texture intact")
 
 	# Test 1: Invalid Target MUST NOT consume cost
 	bm.cost_manager.current_cost = 10.0
