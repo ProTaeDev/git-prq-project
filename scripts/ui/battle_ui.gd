@@ -9,16 +9,15 @@ extends Control
 ## - Victory / Defeat Overlay with Retry & Formation buttons
 
 signal retry_requested()
-signal return_to_formation_requested()
+signal return_to_party_requested()
 signal respawn_enemies_requested()
-signal camera_debug_toggled()
+signal bgm_seek_end_requested()
 
 var battle_manager: BattleManager
-var battlefield: Battlefield3D
+var battlefield: Battlefield2D
 
 var _stage_label: Label
 var _timer_label: Label
-var _cam_btn: Button
 var _scene_toggle_btn: Button
 var _pause_btn: Button
 var _speed_btn: Button
@@ -37,10 +36,11 @@ var _support_cast_panel: PanelContainer
 var _support_cast_label: Label
 var _support_cast_bar: ProgressBar
 
-# M03D Shared Short EX Skill Scene Cut-in Template (reused by all 5 Wildflowers)
+# M03D Shared Short EX Skill Scene Cut-in Template (reused by all 5 Wildflowers + full anime Cut-in art!)
 var _skill_scene_overlay: Control
 var _skill_scene_strip: PanelContainer
 var _skill_scene_portrait: PanelContainer
+var _skill_scene_art: TextureRect
 var _skill_scene_kanji: Label
 var _skill_scene_sub_lbl: Label
 var _skill_scene_name_lbl: Label
@@ -55,8 +55,14 @@ var _skill_info_meta: Label
 var _skill_info_desc: Label
 var _aim_label: Label
 
-var _cost_bar: ProgressBar
+var _cost_title_lbl: Label
+var _cost_blocks: Array[ProgressBar] = []
 var _cost_label: Label
+var _enemy_cost_panel: PanelContainer
+var _enemy_cost_title_lbl: Label
+var _enemy_cost_blocks: Array[ProgressBar] = []
+var _enemy_cost_label: Label
+var _enemy_ai_status_lbl: Label
 var _cards_hbox: HBoxContainer
 var _next_card_panel: PanelContainer
 var _next_card_label: Label
@@ -66,13 +72,14 @@ var _result_overlay: Control
 var _result_title: Label
 var _result_reason: Label
 
-func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield3D) -> void:
+func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> void:
 	battle_manager = p_battle_manager
 	battlefield = p_battlefield
 	_build_ui()
 
 	battle_manager.battle_timer.time_updated.connect(_on_time_updated)
 	battle_manager.cost_manager.cost_changed.connect(_on_cost_changed)
+	battle_manager.enemy_cost_manager.cost_changed.connect(_on_enemy_cost_changed)
 	battle_manager.card_manager.hand_updated.connect(_on_hand_updated)
 	battle_manager.units_spawned.connect(_on_units_spawned)
 	battle_manager.skill_selection_changed.connect(_on_skill_selection_changed)
@@ -147,18 +154,29 @@ func _build_ui() -> void:
 
 	var respawn_btn := Button.new()
 	respawn_btn.text = "Respawn [R]"
-	respawn_btn.custom_minimum_size = Vector2(118, 34)
+	respawn_btn.custom_minimum_size = Vector2(104, 34)
 	respawn_btn.pressed.connect(func():
 		_result_overlay.visible = false
 		respawn_enemies_requested.emit()
 	)
 	top_hbox.add_child(respawn_btn)
 
-	_cam_btn = Button.new()
-	_cam_btn.text = "Cam Debug [C]"
-	_cam_btn.custom_minimum_size = Vector2(124, 34)
-	_cam_btn.pressed.connect(func(): camera_debug_toggled.emit())
-	top_hbox.add_child(_cam_btn)
+	var reset_battle_btn := Button.new()
+	reset_battle_btn.text = "Reset Battle"
+	reset_battle_btn.tooltip_text = "Restart battle from t=0 with fresh Combat State and current Enemy Configuration"
+	reset_battle_btn.custom_minimum_size = Vector2(104, 34)
+	reset_battle_btn.pressed.connect(func():
+		_result_overlay.visible = false
+		retry_requested.emit()
+	)
+	top_hbox.add_child(reset_battle_btn)
+
+	var bgm_test_btn := Button.new()
+	bgm_test_btn.text = "BGM -5s"
+	bgm_test_btn.tooltip_text = "Jump current BGM to 5 seconds before end to test looping"
+	bgm_test_btn.custom_minimum_size = Vector2(84, 34)
+	bgm_test_btn.pressed.connect(func(): bgm_seek_end_requested.emit())
+	top_hbox.add_child(bgm_test_btn)
 
 	_scene_toggle_btn = Button.new()
 	_scene_toggle_btn.text = "EX Scene: ON"
@@ -179,9 +197,9 @@ func _build_ui() -> void:
 	top_hbox.add_child(_pause_btn)
 
 	var back_btn := Button.new()
-	back_btn.text = "Formation"
-	back_btn.custom_minimum_size = Vector2(105, 34)
-	back_btn.pressed.connect(func(): return_to_formation_requested.emit())
+	back_btn.text = "Party Setup"
+	back_btn.custom_minimum_size = Vector2(110, 34)
+	back_btn.pressed.connect(func(): return_to_party_requested.emit())
 	top_hbox.add_child(back_btn)
 
 	# --- SKILL CUT-IN BANNER ---
@@ -338,12 +356,29 @@ func _build_ui() -> void:
 
 	_skill_scene_name_lbl = Label.new()
 	_skill_scene_name_lbl.text = "SHEPHERD'S ARC"
-	_skill_scene_name_lbl.add_theme_font_size_override("font_size", 36)
+	_skill_scene_name_lbl.add_theme_font_size_override("font_size", 38)
 	_skill_scene_name_lbl.add_theme_color_override("font_color", Color("#FFFFFF"))
 	_skill_scene_name_lbl.add_theme_color_override("font_outline_color", Color("#1C1924"))
-	_skill_scene_name_lbl.add_theme_constant_override("outline_size", 7)
+	_skill_scene_name_lbl.add_theme_constant_override("outline_size", 8)
 	_skill_scene_name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	text_vbox.add_child(_skill_scene_name_lbl)
+
+	# Large Heroic Anime Cut-in Bust on Left Side (matching reference video 00:09 — slides in cleanly!)
+	_skill_scene_art = TextureRect.new()
+	_skill_scene_art.name = "EXCutinArt"
+	_skill_scene_art.anchor_left = 0.0
+	_skill_scene_art.anchor_top = 0.14
+	_skill_scene_art.anchor_right = 0.42
+	_skill_scene_art.anchor_bottom = 0.96
+	_skill_scene_art.offset_left = 12
+	_skill_scene_art.offset_right = 0
+	_skill_scene_art.offset_top = 0
+	_skill_scene_art.offset_bottom = 0
+	_skill_scene_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_skill_scene_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_skill_scene_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_scene_art.visible = false
+	_skill_scene_overlay.add_child(_skill_scene_art)
 
 	# --- TOP-LEFT SKILL DETAIL PANEL (visible only while a Skill Card is selected) ---
 	_skill_info_panel = PanelContainer.new()
@@ -488,27 +523,39 @@ func _build_ui() -> void:
 	cost_bar_vbox.add_theme_constant_override("separation", 3)
 	cost_row.add_child(cost_bar_vbox)
 
-	var cost_title := Label.new()
-	cost_title.text = "SHARED COST"
-	cost_title.add_theme_font_size_override("font_size", 11)
-	cost_title.add_theme_color_override("font_color", Color("#B9A6E6"))
-	cost_bar_vbox.add_child(cost_title)
+	_cost_title_lbl = Label.new()
+	_cost_title_lbl.text = "SHARED COST"
+	_cost_title_lbl.add_theme_font_size_override("font_size", 11)
+	_cost_title_lbl.add_theme_color_override("font_color", Color("#C9B6F2"))
+	cost_bar_vbox.add_child(_cost_title_lbl)
 
-	_cost_bar = ProgressBar.new()
-	_cost_bar.min_value = 0.0
-	_cost_bar.max_value = 10.0
-	_cost_bar.show_percentage = false
-	_cost_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cost_bar.custom_minimum_size = Vector2(0, 18)
-	var bg_st := StyleBoxFlat.new()
-	bg_st.bg_color = Color(0.08, 0.07, 0.12, 0.95)
-	bg_st.set_corner_radius_all(4)
-	_cost_bar.add_theme_stylebox_override("background", bg_st)
-	var fill_st := StyleBoxFlat.new()
-	fill_st.bg_color = Color("#7953B5")
-	fill_st.set_corner_radius_all(4)
-	_cost_bar.add_theme_stylebox_override("fill", fill_st)
-	cost_bar_vbox.add_child(_cost_bar)
+	# 10-Block Segmented Shared Cost Gauge (Blue Archive style)
+	var blocks_hbox := HBoxContainer.new()
+	blocks_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	blocks_hbox.add_theme_constant_override("separation", 4)
+	cost_bar_vbox.add_child(blocks_hbox)
+
+	_cost_blocks.clear()
+	for bi in range(10):
+		var blk := ProgressBar.new()
+		blk.min_value = 0.0
+		blk.max_value = 1.0
+		blk.value = 0.0
+		blk.show_percentage = false
+		blk.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		blk.custom_minimum_size = Vector2(0, 20)
+		var bg_st := StyleBoxFlat.new()
+		bg_st.bg_color = Color(0.08, 0.07, 0.12, 0.96)
+		bg_st.set_border_width_all(1)
+		bg_st.border_color = Color("#463C61")
+		bg_st.set_corner_radius_all(3)
+		blk.add_theme_stylebox_override("background", bg_st)
+		var fill_st := StyleBoxFlat.new()
+		fill_st.bg_color = Color("#7953B5")
+		fill_st.set_corner_radius_all(3)
+		blk.add_theme_stylebox_override("fill", fill_st)
+		blocks_hbox.add_child(blk)
+		_cost_blocks.append(blk)
 
 	# Big Bold Cost Readout at Bottom-Right Corner
 	_cost_label = Label.new()
@@ -521,6 +568,83 @@ func _build_ui() -> void:
 	_cost_label.add_theme_color_override("font_outline_color", Color("#7953B5"))
 	_cost_label.add_theme_constant_override("outline_size", 5)
 	cost_row.add_child(_cost_label)
+
+	# --- TOP-RIGHT ENEMY COMPETITIVE AI 10-BLOCK COST GAUGE (visible in PvP / Competitive Enemy Mode) ---
+	_enemy_cost_panel = PanelContainer.new()
+	_enemy_cost_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_enemy_cost_panel.offset_left = -410
+	_enemy_cost_panel.offset_right = -16
+	_enemy_cost_panel.offset_top = 62
+	_enemy_cost_panel.offset_bottom = 140
+	_enemy_cost_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_enemy_cost_panel.visible = false
+	var ec_st := StyleBoxFlat.new()
+	ec_st.bg_color = Color(0.16, 0.09, 0.13, 0.88)
+	ec_st.set_border_width_all(1)
+	ec_st.border_color = Color("#C84B5A")
+	ec_st.set_corner_radius_all(10)
+	ec_st.set_content_margin_all(8)
+	_enemy_cost_panel.add_theme_stylebox_override("panel", ec_st)
+	add_child(_enemy_cost_panel)
+
+	var ec_vbox := VBoxContainer.new()
+	ec_vbox.add_theme_constant_override("separation", 4)
+	ec_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_enemy_cost_panel.add_child(ec_vbox)
+
+	var ec_hdr := HBoxContainer.new()
+	ec_hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ec_vbox.add_child(ec_hdr)
+
+	_enemy_cost_title_lbl = Label.new()
+	_enemy_cost_title_lbl.text = "ENEMY AI COST"
+	_enemy_cost_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_enemy_cost_title_lbl.add_theme_font_size_override("font_size", 11)
+	_enemy_cost_title_lbl.add_theme_color_override("font_color", Color("#F5A9B8"))
+	_enemy_cost_title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ec_hdr.add_child(_enemy_cost_title_lbl)
+
+	_enemy_cost_label = Label.new()
+	_enemy_cost_label.text = "5/10"
+	_enemy_cost_label.add_theme_font_size_override("font_size", 15)
+	_enemy_cost_label.add_theme_color_override("font_color", Color("#FFFFFF"))
+	_enemy_cost_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ec_hdr.add_child(_enemy_cost_label)
+
+	var ec_blocks_row := HBoxContainer.new()
+	ec_blocks_row.add_theme_constant_override("separation", 3)
+	ec_blocks_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ec_vbox.add_child(ec_blocks_row)
+
+	_enemy_cost_blocks.clear()
+	for ei in range(10):
+		var eblk := ProgressBar.new()
+		eblk.min_value = 0.0
+		eblk.max_value = 1.0
+		eblk.value = 0.0
+		eblk.show_percentage = false
+		eblk.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		eblk.custom_minimum_size = Vector2(0, 14)
+		eblk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ebg := StyleBoxFlat.new()
+		ebg.bg_color = Color(0.09, 0.06, 0.09, 0.95)
+		ebg.set_border_width_all(1)
+		ebg.border_color = Color("#613542")
+		ebg.set_corner_radius_all(3)
+		eblk.add_theme_stylebox_override("background", ebg)
+		var efill := StyleBoxFlat.new()
+		efill.bg_color = Color("#D64B5E")
+		efill.set_corner_radius_all(3)
+		eblk.add_theme_stylebox_override("fill", efill)
+		ec_blocks_row.add_child(eblk)
+		_enemy_cost_blocks.append(eblk)
+
+	_enemy_ai_status_lbl = Label.new()
+	_enemy_ai_status_lbl.text = "AI: Ready"
+	_enemy_ai_status_lbl.add_theme_font_size_override("font_size", 10)
+	_enemy_ai_status_lbl.add_theme_color_override("font_color", Color("#E8C8D0"))
+	_enemy_ai_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ec_vbox.add_child(_enemy_ai_status_lbl)
 
 	# --- VICTORY / DEFEAT OVERLAY ---
 	_result_overlay = Control.new()
@@ -587,13 +711,19 @@ func _build_ui() -> void:
 	rbtns.add_child(overlay_respawn_btn)
 
 	var form_btn := Button.new()
-	form_btn.text = "Edit Formation"
-	form_btn.custom_minimum_size = Vector2(130, 42)
+	form_btn.text = "Edit Party"
+	form_btn.custom_minimum_size = Vector2(115, 42)
 	form_btn.pressed.connect(func():
 		_result_overlay.visible = false
-		return_to_formation_requested.emit()
+		return_to_party_requested.emit()
 	)
 	rbtns.add_child(form_btn)
+
+	var res_bgm_btn := Button.new()
+	res_bgm_btn.text = "BGM -5s"
+	res_bgm_btn.custom_minimum_size = Vector2(92, 42)
+	res_bgm_btn.pressed.connect(func(): bgm_seek_end_requested.emit())
+	rbtns.add_child(res_bgm_btn)
 
 func show_for_battle(stage: StageData) -> void:
 	visible = true
@@ -602,7 +732,8 @@ func show_for_battle(stage: StageData) -> void:
 	_skill_info_panel.visible = false
 	_skill_scene_overlay.visible = false
 	_cutin_panel.visible = false
-	_stage_label.text = "%s — %s" % [stage.stage_id, stage.stage_name] if stage else "Battle"
+	_stage_label.text = "PvP — Competitive AI Match" if (battle_manager.party_setup != null and battle_manager.party_setup.pvp_mode) else ("%s — %s" % [stage.stage_id, stage.stage_name] if stage else "Battle")
+	_enemy_cost_panel.visible = battle_manager.is_competitive_enemy_active()
 	_scene_toggle_btn.text = "EX Scene: ON" if battle_manager.config.enable_ex_skill_scene else "EX Scene: OFF"
 	_pause_btn.text = "Pause"
 	_speed_is_2x = false
@@ -632,20 +763,16 @@ func _process(delta: float) -> void:
 		if _cutin_timer <= 0.0:
 			_cutin_panel.visible = false
 
-	# Project overhead bars for each alive CombatUnit
-	var cam := battlefield.camera
-	if cam != null:
+	# Project overhead bars for each alive 2D CombatUnit
+	if battlefield != null:
 		for unit in _unit_bars.keys():
 			var bar_root: Control = _unit_bars[unit]
 			if not is_instance_valid(unit) or not unit.is_alive():
 				bar_root.visible = false
 				continue
-			var world_pos: Vector3 = unit.get_hud_anchor_world_pos()
-			if cam.is_position_behind(world_pos):
-				bar_root.visible = false
-				continue
+			var world_pos: Vector2 = unit.get_hud_anchor_world_pos()
+			var screen_pos: Vector2 = battlefield.world_to_screen(world_pos)
 			bar_root.visible = true
-			var screen_pos := cam.unproject_position(world_pos)
 			bar_root.position = screen_pos - Vector2(bar_root.size.x * 0.5, bar_root.size.y)
 			_refresh_unit_bar(unit, bar_root)
 
@@ -676,6 +803,13 @@ func _process(delta: float) -> void:
 		_support_cast_bar.value = casting_sup.cast_progress
 	else:
 		_support_cast_panel.visible = false
+
+	# Refresh Enemy Competitive AI HUD panel visibility & decision status
+	if _enemy_cost_panel != null and battle_manager != null:
+		var comp_active := battle_manager.is_competitive_enemy_active()
+		_enemy_cost_panel.visible = comp_active
+		if comp_active and battle_manager.competitive_ai != null:
+			_enemy_ai_status_lbl.text = "AI: %s" % battle_manager.competitive_ai.get_last_decision_note()
 
 	# Refresh card affordability & casting lock tint
 	var cur_cost := battle_manager.cost_manager.current_cost
@@ -801,17 +935,38 @@ func _refresh_unit_bar(unit: CombatUnit, bar_root: Control) -> void:
 		tags.append("SLOW")
 	if sh > 1.0:
 		tags.append("SHIELD")
-	if unit.ai != null and unit.ai.state == CombatEnums.AIState.PROTECT:
-		tags.append("GUARD")
 	meta_lbl.text = " | ".join(tags)
 
 func _on_time_updated(_rem: float, _dur: float) -> void:
 	_timer_label.text = battle_manager.battle_timer.format_mm_ss()
 
 func _on_cost_changed(cur: float, mx: float) -> void:
-	_cost_bar.max_value = mx
-	_cost_bar.value = cur
+	var block_count: int = _cost_blocks.size()
+	for i in range(block_count):
+		var blk: ProgressBar = _cost_blocks[i]
+		var fill_val: float = clampf(cur - float(i), 0.0, 1.0)
+		blk.value = fill_val
+		var f_st := blk.get_theme_stylebox("fill") as StyleBoxFlat
+		if f_st != null:
+			f_st.bg_color = Color("#9B6FE8") if fill_val >= 0.999 else Color("#664699")
 	_cost_label.text = "%d/%d" % [int(floor(cur)), int(mx)]
+	if _cost_title_lbl != null and battle_manager != null and battle_manager.cost_manager != null:
+		var cm: CostManager = battle_manager.cost_manager
+		_cost_title_lbl.text = "SHARED COST  (+%.2f/s • %d Combat Alive)" % [cm.get_effective_regen_per_second(), cm.active_combat_units]
+
+func _on_enemy_cost_changed(cur: float, mx: float) -> void:
+	for i in range(_enemy_cost_blocks.size()):
+		var blk: ProgressBar = _enemy_cost_blocks[i]
+		var fill_val: float = clampf(cur - float(i), 0.0, 1.0)
+		blk.value = fill_val
+		var f_st := blk.get_theme_stylebox("fill") as StyleBoxFlat
+		if f_st != null:
+			f_st.bg_color = Color("#F05B72") if fill_val >= 0.999 else Color("#A33A4B")
+	if _enemy_cost_label != null:
+		_enemy_cost_label.text = "%d/%d" % [int(floor(cur)), int(mx)]
+	if _enemy_cost_title_lbl != null and battle_manager != null and battle_manager.enemy_cost_manager != null:
+		var ecm: CostManager = battle_manager.enemy_cost_manager
+		_enemy_cost_title_lbl.text = "ENEMY AI COST  (+%.2f/s • %d Alive)" % [ecm.get_effective_regen_per_second(), ecm.active_combat_units]
 
 func _get_card_attack_type(entry: SkillCardManager.CardEntry) -> CombatEnums.AttackType:
 	if entry == null:
@@ -972,9 +1127,9 @@ func _on_skill_selection_changed(selected_index: int, card: SkillCardManager.Car
 		set_aiming_status("Left-Click to Cast  |  Right-Click / ESC to Cancel", true)
 
 func _on_damage_applied(_source: Node, target: Node, final_dmg: float, absorbed: float, type_mult: float, _atk_type: CombatEnums.AttackType, is_skill: bool) -> void:
-	if not (target is Node3D):
+	if not (target is Node2D):
 		return
-	var pos: Vector3 = target.global_position + Vector3(randf_range(-0.35, 0.35), 1.9, 0.0)
+	var pos: Vector2 = (target as Node2D).global_position + Vector2(randf_range(-18.0, 18.0), -82.0)
 	if absorbed > 0.0 and final_dmg <= 0.01:
 		_spawn_floating_text(pos, "BLOCK %d" % int(round(absorbed)), Color("#E89BC1"), 16)
 		return
@@ -989,12 +1144,12 @@ func _on_damage_applied(_source: Node, target: Node, final_dmg: float, absorbed:
 	_spawn_floating_text(pos, txt, col, 20 if is_skill else 15)
 
 func _on_heal_applied(_source: Node, target: Node, amount: float) -> void:
-	if target is Node3D:
-		_spawn_floating_text(target.global_position + Vector3(0, 2.0, 0), "+%d" % int(round(amount)), Color("#79BCE0"), 19)
+	if target is Node2D:
+		_spawn_floating_text((target as Node2D).global_position + Vector2(0.0, -88.0), "+%d" % int(round(amount)), Color("#79BCE0"), 19)
 
 func _on_shield_applied(_source: Node, target: Node, amount: float, _dur: float, _sid: String) -> void:
-	if target is Node3D:
-		_spawn_floating_text(target.global_position + Vector3(0, 2.2, 0), "SHIELD +%d" % int(round(amount)), Color("#D979A5"), 18)
+	if target is Node2D:
+		_spawn_floating_text((target as Node2D).global_position + Vector2(0.0, -94.0), "SHIELD +%d" % int(round(amount)), Color("#D979A5"), 18)
 
 func _on_skill_scene_started(caster: Node, skill: SkillData, _duration: float) -> void:
 	if caster == null or skill == null or caster.unit_data == null:
@@ -1018,13 +1173,37 @@ func _on_skill_scene_started(caster: Node, skill: SkillData, _duration: float) -
 		port_st.bg_color = u.primary_color
 		port_st.border_color = u.secondary_color
 
+	# Show full anime EX Cut-in portrait on the left when configured (e.g. Nazuna Shepherd's Arc)
+	var has_cutin_art := false
+	if not u.ex_cutin_texture_path.is_empty() and ResourceLoader.exists(u.ex_cutin_texture_path):
+		var tex := ResourceLoader.load(u.ex_cutin_texture_path) as Texture2D
+		if tex != null:
+			_skill_scene_art.texture = tex
+			_skill_scene_art.visible = true
+			_skill_scene_portrait.visible = false
+			_skill_scene_strip.anchor_left = 0.24
+			_skill_scene_strip.anchor_top = 0.20
+			_skill_scene_strip.anchor_bottom = 0.44
+			has_cutin_art = true
+
+	if not has_cutin_art:
+		_skill_scene_art.visible = false
+		_skill_scene_portrait.visible = true
+		_skill_scene_strip.anchor_left = 0.0
+		_skill_scene_strip.anchor_top = 0.34
+		_skill_scene_strip.anchor_bottom = 0.62
+
 	_skill_scene_overlay.modulate.a = 1.0
 	_skill_scene_overlay.visible = true
 
 func _on_skill_scene_updated(progress: float) -> void:
 	if not _skill_scene_overlay.visible:
 		return
-	# Crisp fade-in (0..0.15) and fade-out (0.82..1.0)
+	# Crisp slide-in on the hero cut-in art + fade-in (0..0.15) and fade-out (0.82..1.0)
+	if _skill_scene_art.visible:
+		var slide_t := clampf(progress / 0.22, 0.0, 1.0)
+		var ease_out := 1.0 - pow(1.0 - slide_t, 3.0)
+		_skill_scene_art.offset_left = lerpf(-160.0, 12.0, ease_out)
 	if progress < 0.15:
 		_skill_scene_overlay.modulate.a = clampf(progress / 0.15, 0.0, 1.0)
 	elif progress > 0.82:
@@ -1040,13 +1219,16 @@ func _on_toggle_skill_scene() -> void:
 	battle_manager.config.enable_ex_skill_scene = not battle_manager.config.enable_ex_skill_scene
 	_scene_toggle_btn.text = "EX Scene: ON" if battle_manager.config.enable_ex_skill_scene else "EX Scene: OFF"
 
-func _on_skill_cast(caster: Node, skill: SkillData, _tpos: Vector3, _tunit: Node) -> void:
+func _on_skill_cast(caster: Node, skill: SkillData, _tpos: Vector2, _tunit: Node) -> void:
 	if caster == null or skill == null:
 		return
-	_cutin_label.text = "%s — %s!" % [caster.unit_data.display_name.to_upper(), skill.display_name]
+	var is_enemy: bool = (caster.faction == CombatEnums.Faction.ENEMY)
+	var prefix := "[ENEMY AI] " if is_enemy else ""
+	_cutin_label.text = "%s%s — %s!" % [prefix, caster.unit_data.display_name.to_upper(), skill.display_name]
 	var st := _cutin_panel.get_theme_stylebox("panel") as StyleBoxFlat
 	if st != null:
-		st.bg_color = Color(caster.unit_data.primary_color.r, caster.unit_data.primary_color.g, caster.unit_data.primary_color.b, 0.92)
+		var col: Color = Color("#B5384E") if is_enemy else caster.unit_data.primary_color
+		st.bg_color = Color(col.r, col.g, col.b, 0.92)
 	_cutin_panel.visible = true
 	_cutin_timer = 1.35
 
@@ -1065,9 +1247,8 @@ func _on_speed_pressed() -> void:
 	battle_manager.set_battle_speed(2.0 if _speed_is_2x else 1.0)
 	_speed_btn.text = "Speed x2" if _speed_is_2x else "Speed x1"
 
-func _spawn_floating_text(world_pos: Vector3, text: String, color: Color, font_size: int) -> void:
-	var cam := battlefield.camera
-	if cam == null or cam.is_position_behind(world_pos):
+func _spawn_floating_text(world_pos: Vector2, text: String, color: Color, font_size: int) -> void:
+	if battlefield == null:
 		return
 	var lbl := Label.new()
 	lbl.text = text
@@ -1077,5 +1258,5 @@ func _spawn_floating_text(world_pos: Vector3, text: String, color: Color, font_s
 	lbl.add_theme_constant_override("outline_size", 4)
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_floating_layer.add_child(lbl)
-	lbl.position = cam.unproject_position(world_pos) - Vector2(30, 10)
+	lbl.position = battlefield.world_to_screen(world_pos) - Vector2(30, 10)
 	_floating_numbers.append({ "label": lbl, "elapsed": 0.0, "duration": 0.95 })

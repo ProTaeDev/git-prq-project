@@ -1,12 +1,14 @@
 class_name CombatUnit
-extends Node3D
-## Runtime 3D Combat Unit (used by both Player and Enemy factions).
-## Contains simulation state, StatusEffectManager, ShieldManager, CombatAIController,
-## and Stylized Placeholder 3D visuals.
+extends Node2D
+## Runtime 2D Combat Unit (shared by both Player and Enemy factions).
+## - Single-direction 2D Anime Chibi (~2.2 heads): Player faces Right (+X), Enemy faces Left (-X).
+## - Moving on Y does NOT flip sprite direction.
+## - Separate ground Shadow node controlled by the engine.
+## - Decoupled Combat Logic (Universal AI, Normal Attack Timing, Skill Casting) from Visual Animation.
 
 var unit_data: UnitData
 var faction: CombatEnums.Faction = CombatEnums.Faction.PLAYER
-var start_slot: Vector2i = Vector2i.ZERO
+var party_slot_index: int = 0
 
 var max_hp: float = 1000.0
 var current_hp: float = 1000.0
@@ -17,27 +19,29 @@ var shield_manager: ShieldManager
 var ai: CombatAIController
 var battle_manager: Node
 
-# Visual nodes
-var _visual_root: Node3D
-var _body_pivot: Node3D
-var _weapon_pivot: Node3D
-var _body_mesh: MeshInstance3D
-var _body_mat: StandardMaterial3D
-var _flash_materials: Array[StandardMaterial3D] = []
-var _shield_mesh: MeshInstance3D
-var _slow_ring: MeshInstance3D
-var _highlight_ring: MeshInstance3D
-var _focus_ring: MeshInstance3D
-var _pick_area: Area3D
+# 2D Visual nodes
+var _visual_root: Node2D
+var _shadow_node: Node2D
+var _ring_layer: Node2D
+var _body_pivot: Node2D
+var _weapon_pivot: Node2D
+var _chibi_drawer: Node2D
+var _animated_sprite: AnimatedSprite2D
 
+var _facing_sign: float = 1.0 # +1.0 Right (Player), -1.0 Left (Enemy)
 var _hit_flash_timer: float = 0.0
-var _facing_dir: Vector3 = Vector3.RIGHT
+var _hit_recoil_timer: float = 0.0
 var _normal_proj_pending: Array[Dictionary] = []
+
+# Targeting / Status visual flags drawn cleanly in 2D
+var _highlight_active: bool = false
+var _highlight_valid: bool = true
+var _focus_active: bool = false
 
 # Normal Attack Animation Timing Pipeline (M03C)
 var anim_state: CombatEnums.UnitAnimState = CombatEnums.UnitAnimState.IDLE
-var animator: UnitAnimator
-var _attack_target: Node3D = null
+var animator: SpriteAnimator2D
+var _attack_target: Node2D = null
 var _attack_phase_elapsed: float = 0.0
 var _attack_phase_duration: float = 0.0
 var _cur_windup_dur: float = 0.28
@@ -50,17 +54,17 @@ var is_in_skill_recovery: bool = false
 var cast_progress: float = 0.0
 var casting_skill_name: String = ""
 var casting_accent_color: Color = Color("#7953B5")
-var _cast_ring: MeshInstance3D
 
-func initialize(p_data: UnitData, p_faction: CombatEnums.Faction, p_slot: Vector2i, p_battle_manager: Node) -> void:
+func initialize(p_data: UnitData, p_faction: CombatEnums.Faction, p_slot_index: int, p_battle_manager: Node, p_entry_delay: float = 0.0) -> void:
 	unit_data = p_data
 	faction = p_faction
-	start_slot = p_slot
+	party_slot_index = p_slot_index
 	battle_manager = p_battle_manager
 
 	status_manager = StatusEffectManager.new(self)
 	shield_manager = ShieldManager.new(self)
 	ai = CombatAIController.new(self)
+	ai.reset(p_entry_delay)
 
 	var hp_bonus := 0.0
 	if unit_data.enhanced_skill != null:
@@ -69,9 +73,9 @@ func initialize(p_data: UnitData, p_faction: CombatEnums.Faction, p_slot: Vector
 	current_hp = max_hp
 	_alive = true
 
-	_facing_dir = Vector3.RIGHT if faction == CombatEnums.Faction.PLAYER else Vector3.LEFT
+	# Single-direction rule: Player faces Right (+1), Enemy faces Left (-1)
+	_facing_sign = 1.0 if faction == CombatEnums.Faction.PLAYER else -1.0
 	_build_visuals()
-	face_direction(_facing_dir)
 
 func is_alive() -> bool:
 	return _alive and current_hp > 0.0
@@ -87,17 +91,21 @@ func get_effective_atk() -> float:
 
 func get_effective_move_speed() -> float:
 	return unit_data.move_speed * status_manager.get_move_speed_multiplier()
-
+ 
 func get_effective_attack_range() -> float:
 	var bonus := 0.0
 	if unit_data.enhanced_skill != null:
 		bonus += unit_data.enhanced_skill.passive_stat_bonus_range
 	return unit_data.attack_range + bonus
 
-func get_hud_anchor_world_pos() -> Vector3:
-	return global_position + Vector3(0.0, 2.25 * unit_data.visual_scale, 0.0)
+func get_hud_anchor_world_pos() -> Vector2:
+	var h: float = 186.0 if (animator != null and animator.has_sprite_frames()) else 144.0
+	return global_position + Vector2(0.0, -h * unit_data.visual_scale)
 
-func step_simulation(battle_delta: float, all_units: Array, focus_target: Node3D, config: BattleConfig) -> void:
+func get_facing_sign() -> float:
+	return _facing_sign
+
+func step_simulation(battle_delta: float, all_units: Array, focus_target: Node2D, config: BattleConfig) -> void:
 	if not _alive:
 		return
 
@@ -113,8 +121,8 @@ func step_simulation(battle_delta: float, all_units: Array, focus_target: Node3D
 		if float(proj["timer"]) <= 0.0:
 			var raw_target = proj["target"]
 			_normal_proj_pending.remove_at(i)
-			if is_instance_valid(raw_target) and raw_target is Node3D and raw_target.is_alive():
-				var target: Node3D = raw_target
+			if is_instance_valid(raw_target) and raw_target is Node2D and raw_target.is_alive():
+				var target: Node2D = raw_target
 				_deliver_normal_attack_damage(target)
 
 	_update_visual_states(battle_delta)
@@ -152,9 +160,7 @@ func clear_pending_targets() -> void:
 	cancel_normal_attack()
 	if ai != null:
 		ai.current_target = null
-		ai.protect_threat = null
-		if ai.state == CombatEnums.AIState.PROTECT:
-			ai.state = CombatEnums.AIState.ACQUIRE_TARGET
+		ai.state = CombatEnums.AIState.ACQUIRE_TARGET
 
 func begin_skill_cast(skill: SkillData, _prep_time: float) -> void:
 	cancel_normal_attack()
@@ -184,7 +190,7 @@ func end_skill_cast() -> void:
 			ai.state = CombatEnums.AIState.ACQUIRE_TARGET
 
 ## Starts Normal Attack Wind-up. Damage or Projectile launch fires ONLY at the Impact Event.
-func perform_normal_attack(target: Node3D) -> bool:
+func perform_normal_attack(target: Node2D) -> bool:
 	if target == null or not is_instance_valid(target) or not target.is_alive() or battle_manager == null:
 		return false
 	if is_casting_skill or is_performing_normal_attack():
@@ -199,7 +205,6 @@ func perform_normal_attack(target: Node3D) -> bool:
 	_attack_phase_elapsed = 0.0
 	_attack_phase_duration = _cur_windup_dur
 	anim_state = CombatEnums.UnitAnimState.ATTACK_WINDUP
-	face_position(target.global_position)
 	CombatEvents.attack_started.emit(self, target)
 	return true
 
@@ -216,9 +221,7 @@ func _step_normal_attack_pipeline(battle_delta: float) -> void:
 			if not is_instance_valid(_attack_target) or not _attack_target.is_alive():
 				cancel_normal_attack()
 				return
-			face_position(_attack_target.global_position)
 			if _attack_phase_elapsed >= _cur_windup_dur:
-				# Transition to ATTACK_EXECUTION -> Fire Impact Event!
 				anim_state = CombatEnums.UnitAnimState.ATTACK_EXECUTION
 				_attack_phase_elapsed = 0.0
 				_attack_phase_duration = _cur_exec_dur
@@ -237,35 +240,33 @@ func _step_normal_attack_pipeline(battle_delta: float) -> void:
 				_attack_phase_duration = 0.0
 				anim_state = CombatEnums.UnitAnimState.IDLE
 
-func _trigger_normal_attack_impact(target: Node3D) -> void:
+func _trigger_normal_attack_impact(target: Node2D) -> void:
 	if target == null or not is_instance_valid(target) or not target.is_alive() or battle_manager == null:
 		return
 	CombatEvents.attack_impact.emit(self, target)
 
-	var profile: BehaviorProfileData = unit_data.behavior_profile
-	var is_ranged: bool = profile != null and profile.is_ranged
-	if is_ranged:
-		var start_pos: Vector3 = global_position + Vector3(0.0, 1.1, 0.0)
-		var end_pos: Vector3 = target.global_position + Vector3(0.0, 1.0, 0.0)
-		var speed_world: float = maxf(6.0, unit_data.projectile_speed * battle_manager.config.battle_unit_size)
-		var travel: float = clampf(start_pos.distance_to(end_pos) / speed_world, 0.08, 0.65)
-		CombatEvents.projectile_launched.emit(self, target, start_pos, end_pos, unit_data.primary_color, speed_world, false)
+	if unit_data.is_ranged_projectile:
+		var start_pos: Vector2 = global_position + Vector2(28.0 * _facing_sign, -54.0)
+		var end_pos: Vector2 = target.global_position + Vector2(0.0, -52.0)
+		var speed_px: float = maxf(240.0, unit_data.projectile_speed * battle_manager.config.battle_unit_pixels)
+		var travel: float = clampf(start_pos.distance_to(end_pos) / speed_px, 0.08, 0.65)
+		CombatEvents.projectile_launched.emit(self, target, start_pos, end_pos, unit_data.primary_color, speed_px, false)
 		_normal_proj_pending.append({ "target": target, "timer": travel })
 	else:
 		_deliver_normal_attack_damage(target)
 
-func _deliver_normal_attack_damage(target: Node3D) -> void:
-	if target == null or not target.is_alive() or battle_manager == null:
+func _deliver_normal_attack_damage(target: Node2D) -> void:
+	if target == null or not is_instance_valid(target) or not target.is_alive() or battle_manager == null:
 		return
 	var dmg_mod: float = target.status_manager.get_incoming_damage_multiplier()
 	var res: DamageCalculator.DamageResult = battle_manager.damage_calculator.calculate(
 		get_effective_atk(),
-		1.0, # Normal Attack uses 100% Skill Multiplier
+		1.0, # Normal Attack = 100% Skill Multiplier
 		unit_data.attack_type,
 		target.unit_data.defense_type,
 		dmg_mod
 	)
-	CombatEvents.hit_landed.emit(self, target, target.global_position + Vector3(0, 1.0, 0), unit_data.attack_type, false)
+	CombatEvents.hit_landed.emit(self, target, target.global_position + Vector2(0.0, -54.0), unit_data.attack_type, false)
 	target.apply_damage(self, res.final_damage, res.type_multiplier, unit_data.attack_type, false)
 
 func apply_damage(source: Node, raw_damage: float, type_multiplier: float, attack_type: CombatEnums.AttackType, is_skill: bool) -> void:
@@ -279,6 +280,7 @@ func apply_damage(source: Node, raw_damage: float, type_multiplier: float, attac
 	if hp_damage > 0.0:
 		current_hp = maxf(0.0, current_hp - hp_damage)
 		_hit_flash_timer = 0.14
+		_hit_recoil_timer = 0.12
 
 	CombatEvents.damage_applied.emit(source, self, hp_damage, absorbed, type_multiplier, attack_type, is_skill)
 
@@ -308,383 +310,327 @@ func _die(killer: Node) -> void:
 	casting_skill_name = ""
 	anim_state = CombatEnums.UnitAnimState.DEFEATED
 	ai.state = CombatEnums.AIState.DEFEATED
-	if _pick_area != null:
-		_pick_area.monitoring = false
-		_pick_area.monitorable = false
 	visible = false
 	CombatEvents.unit_defeated.emit(self, killer)
 
-func face_direction(dir: Vector3) -> void:
-	var flat := Vector3(dir.x, 0.0, dir.z)
-	if flat.length_squared() < 0.0001:
-		return
-	_facing_dir = flat.normalized()
-	if _visual_root != null:
-		_visual_root.rotation.y = atan2(_facing_dir.x, _facing_dir.z)
-
-func face_position(world_pos: Vector3) -> void:
-	face_direction(world_pos - global_position)
-
 func set_target_highlight(active: bool, valid: bool = true) -> void:
-	if _highlight_ring == null:
-		return
-	_highlight_ring.visible = active
-	if active:
-		var mat := _highlight_ring.material_override as StandardMaterial3D
-		if mat != null:
-			mat.albedo_color = Color("#25966B") if valid else Color("#E05A5A")
-			mat.emission = mat.albedo_color
+	_highlight_active = active
+	_highlight_valid = valid
+	if _ring_layer != null:
+		_ring_layer.queue_redraw()
 
 func set_focus_highlight(active: bool) -> void:
-	if _focus_ring != null:
-		_focus_ring.visible = active
+	_focus_active = active
+	if _ring_layer != null:
+		_ring_layer.queue_redraw()
 
 func _update_visual_states(battle_delta: float) -> void:
 	if _visual_root == null:
 		return
 
-	# Shield bubble visibility
-	if _shield_mesh != null:
-		_shield_mesh.visible = shield_manager.get_total_shield() > 0.01
-
-	# Slow ring visibility
-	if _slow_ring != null:
-		_slow_ring.visible = status_manager.has_effect(CombatEnums.StatusEffectType.SLOW)
-
-	# 3D Casting Indicator ring (Placeholder aura during Preparation)
-	if _cast_ring != null:
-		_cast_ring.visible = is_casting_skill and not is_in_skill_recovery
-		if _cast_ring.visible:
-			var pulse := 0.85 + 0.30 * cast_progress
-			_cast_ring.scale = Vector3(pulse, 1.0, pulse)
-			var cmat := _cast_ring.material_override as StandardMaterial3D
-			if cmat != null:
-				cmat.albedo_color = casting_accent_color
-				cmat.emission = casting_accent_color
-
-	# Hit flash
 	if _hit_flash_timer > 0.0:
-		_hit_flash_timer -= battle_delta
-		var active_flash := _hit_flash_timer > 0.0
-		for fm in _flash_materials:
-			fm.emission_enabled = active_flash
-			fm.emission = Color.WHITE
-			fm.emission_energy_multiplier = 1.2
-	elif not _flash_materials.is_empty() and _flash_materials[0].emission_enabled:
-		for fm in _flash_materials:
-			fm.emission_enabled = false
+		_hit_flash_timer = maxf(0.0, _hit_flash_timer - battle_delta)
+		_body_pivot.modulate = Color(1.65, 1.65, 1.65, 1.0) if _hit_flash_timer > 0.0 else Color.WHITE
+	elif _body_pivot.modulate != Color.WHITE:
+		_body_pivot.modulate = Color.WHITE
 
-	# Drive procedural Functional Combat Animation (M03C)
+	if _hit_recoil_timer > 0.0:
+		_hit_recoil_timer = maxf(0.0, _hit_recoil_timer - battle_delta)
+
+	if _ring_layer != null:
+		_ring_layer.queue_redraw()
+
 	if animator != null:
+		var visual_state: CombatEnums.UnitAnimState = anim_state
 		var phase_prog: float = 0.0
 		if is_casting_skill:
 			phase_prog = cast_progress
 		elif is_performing_normal_attack() and _attack_phase_duration > 0.001:
 			phase_prog = clampf(_attack_phase_elapsed / _attack_phase_duration, 0.0, 1.0)
-		animator.step(battle_delta, anim_state, phase_prog)
+		elif _hit_recoil_timer > 0.0 and anim_state == CombatEnums.UnitAnimState.IDLE:
+			visual_state = CombatEnums.UnitAnimState.HIT
+			phase_prog = 1.0 - (_hit_recoil_timer / 0.12)
+		animator.step(battle_delta, visual_state, phase_prog)
 
 func _build_visuals() -> void:
 	if _visual_root != null:
 		_visual_root.queue_free()
 
-	_visual_root = Node3D.new()
+	_visual_root = Node2D.new()
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
 
-	_flash_materials.clear()
 	var s: float = unit_data.visual_scale
 
-	# Base faction ring (stays grounded on VisualRoot)
-	var base_ring := MeshInstance3D.new()
-	var base_cyl := CylinderMesh.new()
-	base_cyl.top_radius = 0.56 * s
-	base_cyl.bottom_radius = 0.60 * s
-	base_cyl.height = 0.05
-	base_ring.mesh = base_cyl
-	base_ring.position = Vector3(0.0, 0.025, 0.0)
-	var base_mat := StandardMaterial3D.new()
-	base_mat.albedo_color = Color("#25966B") if faction == CombatEnums.Faction.PLAYER else Color("#C84B5A")
-	base_mat.roughness = 0.6
-	base_ring.material_override = base_mat
-	_visual_root.add_child(base_ring)
+	# 1) Separate Ground Shadow (engine-controlled, sized for +50% character scale)
+	_shadow_node = _GroundShadow2D.new()
+	_shadow_node.name = "Shadow"
+	_shadow_node.radius_x = 39.0 * s
+	_shadow_node.radius_y = 15.0 * s
+	_visual_root.add_child(_shadow_node)
 
-	var loaded_glb := false
-	if not unit_data.custom_model_scene_path.is_empty() and ResourceLoader.exists(unit_data.custom_model_scene_path):
-		var packed := load(unit_data.custom_model_scene_path) as PackedScene
-		if packed != null:
-			_body_pivot = Node3D.new()
-			_body_pivot.name = "BodyPivot"
-			_visual_root.add_child(_body_pivot)
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				inst.name = "ImportedGLB"
-				_body_pivot.add_child(inst)
-				_normalize_imported_model(inst, 2.05 * s)
-				_apply_toon_style_to_imported_model(inst)
-				animator = UnitAnimator.new()
-				animator.setup(_body_pivot, null, unit_data.unit_class)
-				loaded_glb = true
+	# 2) Ground Rings Layer (Faction base ring, Slow aura, Focus ring, Target highlight, Cast ring, Shield bubble)
+	_ring_layer = _UnitStatusRings2D.new()
+	_ring_layer.name = "Rings"
+	_ring_layer.owner_unit = self
+	_visual_root.add_child(_ring_layer)
 
-	if loaded_glb:
-		pass
-	elif unit_data.custom_model_script != null:
-		var model_node: Node3D = unit_data.custom_model_script.new()
-		model_node.name = "CustomModel"
-		_visual_root.add_child(model_node)
-		var rig: Dictionary = model_node.build(s)
-		_body_pivot = rig.get("body_pivot", model_node)
-		_weapon_pivot = rig.get("weapon_pivot", null)
-		var custom_flashes: Array = rig.get("flash_materials", [])
-		for fm in custom_flashes:
-			if fm is StandardMaterial3D:
-				_flash_materials.append(fm)
-		animator = UnitAnimator.new()
-		animator.setup(_body_pivot, _weapon_pivot, unit_data.unit_class, rig)
-	else:
-		_body_pivot = Node3D.new()
-		_body_pivot.name = "BodyPivot"
-		_visual_root.add_child(_body_pivot)
+	# 3) Body Pivot (for animation bob/stride/lunge)
+	_body_pivot = Node2D.new()
+	_body_pivot.name = "BodyPivot"
+	_visual_root.add_child(_body_pivot)
 
-		# Stylized Anime-proportioned placeholder: torso/cloak + head + accent + class weapon
-		_body_mesh = MeshInstance3D.new()
-		var body_cap := CapsuleMesh.new()
-		body_cap.radius = 0.34 * s
-		body_cap.height = 1.18 * s
-		_body_mesh.mesh = body_cap
-		_body_mesh.position = Vector3(0.0, 0.72 * s, 0.0)
-		_body_mat = StandardMaterial3D.new()
-		_body_mat.albedo_color = unit_data.primary_color
-		_body_mat.roughness = 0.45
-		_body_mesh.material_override = _body_mat
-		_body_pivot.add_child(_body_mesh)
-		_flash_materials.append(_body_mat)
+	# 4) AnimatedSprite2D slot (+50% hero scale: 0.48 -> 0.72 on 280x280 normalized canvas, foot pivot at y=266, cx=148)
+	_animated_sprite = AnimatedSprite2D.new()
+	_animated_sprite.name = "AnimatedSprite2D"
+	_animated_sprite.centered = true
+	_animated_sprite.flip_h = (_facing_sign < 0.0)
+	_animated_sprite.offset = Vector2(-8.0 * _facing_sign, -126.0)
+	_animated_sprite.scale = Vector2.ONE * (0.72 * s)
+	_animated_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_animated_sprite.visible = false
+	_body_pivot.add_child(_animated_sprite)
 
-		# Head sphere
-		var head := MeshInstance3D.new()
-		var head_sphere := SphereMesh.new()
-		head_sphere.radius = 0.27 * s
-		head_sphere.height = 0.54 * s
-		head.mesh = head_sphere
-		head.position = Vector3(0.0, 1.48 * s, 0.0)
-		var head_mat := StandardMaterial3D.new()
-		head_mat.albedo_color = unit_data.secondary_color
-		head_mat.roughness = 0.35
-		head.material_override = head_mat
-		_body_pivot.add_child(head)
+	# 5) Stylized 2D Anime Chibi Placeholder (+50% scale to match real sprites!)
+	_chibi_drawer = _ChibiPlaceholder2D.new()
+	_chibi_drawer.name = "ChibiPlaceholder"
+	_chibi_drawer.unit_data = unit_data
+	_chibi_drawer.facing_sign = _facing_sign
+	_chibi_drawer.scale = Vector2.ONE * (1.50 * s)
+	_body_pivot.add_child(_chibi_drawer)
 
-		# Hair/hood crest (Primary Color)
-		var crest := MeshInstance3D.new()
-		var crest_box := BoxMesh.new()
-		crest_box.size = Vector3(0.42 * s, 0.22 * s, 0.44 * s)
-		crest.mesh = crest_box
-		crest.position = Vector3(0.0, 1.66 * s, -0.04 * s)
-		var crest_mat := StandardMaterial3D.new()
-		crest_mat.albedo_color = unit_data.primary_color.darkened(0.12)
-		crest.material_override = crest_mat
-		_body_pivot.add_child(crest)
-
-		# Class weapon silhouette (attached to WeaponPivot under BodyPivot for crisp swing animations)
-		_build_weapon_prop(s)
-		animator = UnitAnimator.new()
-		animator.setup(_body_pivot, _weapon_pivot, unit_data.unit_class)
-
-	# Shield energy dome (hidden until shielded)
-	_shield_mesh = MeshInstance3D.new()
-	var shield_sphere := SphereMesh.new()
-	shield_sphere.radius = 0.88 * s
-	shield_sphere.height = 1.76 * s
-	_shield_mesh.mesh = shield_sphere
-	_shield_mesh.position = Vector3(0.0, 0.92 * s, 0.0)
-	var shield_mat := StandardMaterial3D.new()
-	shield_mat.albedo_color = Color(0.92, 0.52, 0.72, 0.32)
-	shield_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	shield_mat.emission_enabled = true
-	shield_mat.emission = Color("#D979A5")
-	shield_mat.emission_energy_multiplier = 0.8
-	shield_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_shield_mesh.material_override = shield_mat
-	_shield_mesh.visible = false
-	add_child(_shield_mesh)
-
-	# Slow debuff ring (Violet Mist indicator)
-	_slow_ring = MeshInstance3D.new()
-	var slow_torus := TorusMesh.new()
-	slow_torus.inner_radius = 0.58 * s
-	slow_torus.outer_radius = 0.72 * s
-	_slow_ring.mesh = slow_torus
-	_slow_ring.position = Vector3(0.0, 0.08, 0.0)
-	var slow_mat := StandardMaterial3D.new()
-	slow_mat.albedo_color = Color("#7953B5")
-	slow_mat.emission_enabled = true
-	slow_mat.emission = Color("#9B6FE3")
-	slow_mat.emission_energy_multiplier = 1.2
-	_slow_ring.material_override = slow_mat
-	_slow_ring.visible = false
-	add_child(_slow_ring)
-
-	# Skill targeting highlight ring
-	_highlight_ring = MeshInstance3D.new()
-	var hl_torus := TorusMesh.new()
-	hl_torus.inner_radius = 0.66 * s
-	hl_torus.outer_radius = 0.82 * s
-	_highlight_ring.mesh = hl_torus
-	_highlight_ring.position = Vector3(0.0, 0.12, 0.0)
-	var hl_mat := StandardMaterial3D.new()
-	hl_mat.albedo_color = Color("#25966B")
-	hl_mat.emission_enabled = true
-	hl_mat.emission = Color("#25966B")
-	hl_mat.emission_energy_multiplier = 1.6
-	_highlight_ring.material_override = hl_mat
-	_highlight_ring.visible = false
-	add_child(_highlight_ring)
-
-	# Focus Target ring (amber)
-	_focus_ring = MeshInstance3D.new()
-	var foc_torus := TorusMesh.new()
-	foc_torus.inner_radius = 0.78 * s
-	foc_torus.outer_radius = 0.90 * s
-	_focus_ring.mesh = foc_torus
-	_focus_ring.position = Vector3(0.0, 0.10, 0.0)
-	var foc_mat := StandardMaterial3D.new()
-	foc_mat.albedo_color = Color("#ED9250")
-	foc_mat.emission_enabled = true
-	foc_mat.emission = Color("#ED9250")
-	foc_mat.emission_energy_multiplier = 1.4
-	_focus_ring.material_override = foc_mat
-	_focus_ring.visible = false
-	add_child(_focus_ring)
-
-	# 3D Casting Indicator ring (visible while preparing an EX Skill)
-	_cast_ring = MeshInstance3D.new()
-	var cast_torus := TorusMesh.new()
-	cast_torus.inner_radius = 0.70 * s
-	cast_torus.outer_radius = 0.94 * s
-	_cast_ring.mesh = cast_torus
-	_cast_ring.position = Vector3(0.0, 0.18, 0.0)
-	var cast_mat := StandardMaterial3D.new()
-	cast_mat.albedo_color = Color("#7953B5")
-	cast_mat.emission_enabled = true
-	cast_mat.emission = Color("#7953B5")
-	cast_mat.emission_energy_multiplier = 2.0
-	_cast_ring.material_override = cast_mat
-	_cast_ring.visible = false
-	add_child(_cast_ring)
-
-	# Raycast pick collider for mouse targeting & Focus Target
-	_pick_area = Area3D.new()
-	_pick_area.name = "PickArea"
-	_pick_area.collision_layer = 2
-	_pick_area.collision_mask = 0
-	var col_shape := CollisionShape3D.new()
-	var cap_shape := CapsuleShape3D.new()
-	cap_shape.radius = 0.65 * s
-	cap_shape.height = 1.9 * s
-	col_shape.shape = cap_shape
-	col_shape.position = Vector3(0.0, 0.95 * s, 0.0)
-	_pick_area.add_child(col_shape)
-	_pick_area.set_meta("combat_unit", self)
-	add_child(_pick_area)
-
-func _build_weapon_prop(s: float) -> void:
-	_weapon_pivot = Node3D.new()
+	# 6) Separate Weapon Pivot (for placeholder units, +50% scale)
+	_weapon_pivot = _ChibiWeapon2D.new()
 	_weapon_pivot.name = "WeaponPivot"
-	_weapon_pivot.position = Vector3(0.36 * s, 0.90 * s, 0.15 * s)
+	_weapon_pivot.unit_data = unit_data
+	_weapon_pivot.facing_sign = _facing_sign
+	_weapon_pivot.position = Vector2(24.0 * _facing_sign * s, -39.0 * s)
+	_weapon_pivot.scale = Vector2.ONE * (1.50 * s)
 	_body_pivot.add_child(_weapon_pivot)
 
-	var weapon := MeshInstance3D.new()
-	var w_mat := StandardMaterial3D.new()
-	w_mat.albedo_color = unit_data.secondary_color
-	w_mat.metallic = 0.35
-	w_mat.roughness = 0.25
+	animator = SpriteAnimator2D.new()
+	animator.setup(_body_pivot, _weapon_pivot, unit_data.unit_class, _facing_sign, _animated_sprite, unit_data.run_anim_fps)
 
-	match unit_data.unit_class:
-		CombatEnums.UnitClass.FIGHTER:
-			var blade := BoxMesh.new()
-			blade.size = Vector3(0.09 * s, 0.14 * s, 1.05 * s)
-			weapon.mesh = blade
-			weapon.position = Vector3(0.0, 0.0, 0.42 * s)
-		CombatEnums.UnitClass.ARCHER:
-			var bow := BoxMesh.new()
-			bow.size = Vector3(0.10 * s, 0.95 * s, 0.14 * s)
-			weapon.mesh = bow
-			weapon.position = Vector3(0.0, 0.08 * s, 0.32 * s)
-		CombatEnums.UnitClass.MAGE:
-			var staff := CylinderMesh.new()
-			staff.top_radius = 0.06 * s
-			staff.bottom_radius = 0.04 * s
-			staff.height = 1.55 * s
-			weapon.mesh = staff
-			weapon.position = Vector3(0.04 * s, 0.08 * s, 0.16 * s)
-			w_mat.albedo_color = Color("#7953B5")
-			w_mat.emission_enabled = true
-			w_mat.emission = Color("#7953B5")
-			w_mat.emission_energy_multiplier = 0.7
-		CombatEnums.UnitClass.TANK, CombatEnums.UnitClass.GUARDIAN:
-			_weapon_pivot.position = Vector3(0.0, 0.88 * s, 0.48 * s)
-			var shield := BoxMesh.new()
-			shield.size = Vector3(0.65 * s, 0.95 * s, 0.14 * s)
-			weapon.mesh = shield
-			weapon.position = Vector3.ZERO
-			w_mat.albedo_color = unit_data.primary_color.lightened(0.2)
-		_:
-			var dagger := BoxMesh.new()
-			dagger.size = Vector3(0.08 * s, 0.08 * s, 0.65 * s)
-			weapon.mesh = dagger
-			weapon.position = Vector3(0.0, -0.05 * s, 0.25 * s)
+	# Load real PNG SpriteFrames if configured on UnitData (e.g. Nazuna in M2D-04)
+	if not unit_data.sprite_frames_dir.is_empty():
+		var loaded_frames := SpriteAnimator2D.build_sprite_frames_from_dir(unit_data.sprite_frames_dir, unit_data.run_anim_fps, 6.0)
+		if loaded_frames != null:
+			animator.set_sprite_frames(loaded_frames)
+			_chibi_drawer.visible = false
+			_weapon_pivot.visible = false
 
-	weapon.material_override = w_mat
-	_weapon_pivot.add_child(weapon)
 
-## Applies clean Anime Toon shading to imported .glb materials (preserving their embedded baseColorTexture)
-## and registers them for hit-flash feedback.
-func _apply_toon_style_to_imported_model(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		var mesh := mi.mesh
-		if mesh != null:
-			for surf_idx in range(mesh.get_surface_count()):
-				var mat := mi.get_active_material(surf_idx)
-				if mat is StandardMaterial3D:
-					var dup := mat.duplicate() as StandardMaterial3D
-					dup.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-					dup.specular_mode = BaseMaterial3D.SPECULAR_TOON
-					dup.roughness = 0.78
-					dup.metallic = 0.0
-					mi.set_surface_override_material(surf_idx, dup)
-					_flash_materials.append(dup)
-	for child in node.get_children():
-		_apply_toon_style_to_imported_model(child)
+class _GroundShadow2D extends Node2D:
+	var radius_x: float = 26.0
+	var radius_y: float = 10.0
 
-## Auto-scales and grounds any imported .glb/.tscn character model so its feet sit at y=0
-## and its height matches our ~1.95m Semi-Chibi battlefield scale.
-func _normalize_imported_model(model_root: Node3D, target_height: float) -> void:
-	var aabb := _compute_combined_aabb(model_root)
-	if aabb.size.y > 0.001:
-		var scale_factor := target_height / aabb.size.y
-		model_root.scale = Vector3.ONE * scale_factor
-		# Ground bottom of model to y = 0.04 (above faction base ring)
-		model_root.position = Vector3(
-			-aabb.get_center().x * scale_factor,
-			-aabb.position.y * scale_factor + 0.04,
-			-aabb.get_center().z * scale_factor
-		)
+	func _draw() -> void:
+		var pts := PackedVector2Array()
+		for i in range(20):
+			var a := float(i) / 20.0 * TAU
+			pts.append(Vector2(cos(a) * radius_x, sin(a) * radius_y))
+		draw_colored_polygon(pts, Color(0.06, 0.05, 0.10, 0.42))
 
-func _compute_combined_aabb(node: Node) -> AABB:
-	var result := AABB()
-	var has_aabb := false
-	if node is VisualInstance3D:
-		var local_aabb: AABB = (node as VisualInstance3D).get_aabb()
-		if local_aabb.size.length_squared() > 0.0001:
-			result = (node as Node3D).transform * local_aabb
-			has_aabb = true
-	for child in node.get_children():
-		var child_aabb := _compute_combined_aabb(child)
-		if child_aabb.size.length_squared() > 0.0001:
-			if child is Node3D:
-				child_aabb = (child as Node3D).transform * child_aabb
-			if has_aabb:
-				result = result.merge(child_aabb)
-			else:
-				result = child_aabb
-				has_aabb = true
-	return result
+
+class _UnitStatusRings2D extends Node2D:
+	var owner_unit: CombatUnit
+
+	func _draw() -> void:
+		if owner_unit == null or owner_unit.unit_data == null:
+			return
+		var s: float = owner_unit.unit_data.visual_scale
+		var rx: float = 44.0 * s
+		var ry: float = 17.5 * s
+
+		# Subtle Faction Ground Ring
+		var base_col := Color("#25966B") if owner_unit.faction == CombatEnums.Faction.PLAYER else Color("#D64B5E")
+		_draw_ellipse_outline(Vector2.ZERO, rx, ry, Color(base_col.r, base_col.g, base_col.b, 0.62), 2.5)
+
+		# Slow Debuff Ring (Violet)
+		if owner_unit.status_manager != null and owner_unit.status_manager.has_effect(CombatEnums.StatusEffectType.SLOW):
+			_draw_ellipse_outline(Vector2.ZERO, rx * 1.22, ry * 1.22, Color("#9B6FE3"), 3.2)
+
+		# Focus Target Ring (Amber)
+		if owner_unit._focus_active:
+			_draw_ellipse_outline(Vector2.ZERO, rx * 1.38, ry * 1.38, Color("#ED9250"), 3.5)
+
+		# EX Skill Target Highlight Ring (Emerald = valid / Crimson = invalid)
+		if owner_unit._highlight_active:
+			var hl_col := Color("#25966B") if owner_unit._highlight_valid else Color("#E05A5A")
+			_draw_ellipse_outline(Vector2.ZERO, rx * 1.46, ry * 1.46, hl_col, 4.0)
+
+		# EX Skill Casting Charge Aura
+		if owner_unit.is_casting_skill and not owner_unit.is_in_skill_recovery:
+			var pulse := 1.10 + 0.32 * owner_unit.cast_progress
+			_draw_ellipse_outline(Vector2.ZERO, rx * pulse, ry * pulse, owner_unit.casting_accent_color, 4.0)
+
+		# Pink Warden Shield Energy Dome
+		if owner_unit.shield_manager != null and owner_unit.shield_manager.get_total_shield() > 0.01:
+			var center := Vector2(0.0, -56.0 * s)
+			draw_circle(center, 64.0 * s, Color(0.92, 0.50, 0.72, 0.22))
+			draw_arc(center, 64.0 * s, 0.0, TAU, 28, Color("#F288BA"), 3.2, true)
+
+	func _draw_ellipse_outline(center: Vector2, rx: float, ry: float, col: Color, width: float) -> void:
+		var pts := PackedVector2Array()
+		for i in range(29):
+			var a := float(i) / 28.0 * TAU
+			pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
+		draw_polyline(pts, col, width, true)
+
+
+class _ChibiPlaceholder2D extends Node2D:
+	## 2.2-head Anime Chibi side/three-quarter silhouette (non-pixel art, smooth anti-aliased vector)
+	var unit_data: UnitData
+	var facing_sign: float = 1.0
+
+	func _draw() -> void:
+		if unit_data == null:
+			return
+		var f := facing_sign
+		var primary := unit_data.primary_color
+		var secondary := unit_data.secondary_color
+		var outline := Color("#231F2D")
+		var skin := Color("#FDE4D2") if unit_data.faction == CombatEnums.Faction.PLAYER else Color("#E6C8B8")
+
+		# Legs / Boots
+		var boot_col := primary.darkened(0.32)
+		draw_rect(Rect2(-11.0, -14.0, 9.0, 14.0), boot_col)
+		draw_rect(Rect2(2.0, -14.0, 9.0, 14.0), boot_col)
+
+		# Torso / Skirt / Jacket (Compact ~1 head tall)
+		var cloak_pts := PackedVector2Array([
+			Vector2(-15.0, -12.0),
+			Vector2(15.0, -12.0),
+			Vector2(12.0, -38.0),
+			Vector2(-12.0, -38.0),
+		])
+		draw_colored_polygon(cloak_pts, primary)
+		draw_polyline(cloak_pts + PackedVector2Array([cloak_pts[0]]), outline, 2.0, true)
+
+		# Secondary collar / shirt stripe
+		draw_rect(Rect2(-7.0, -35.0, 14.0, 11.0), secondary)
+
+		# Back Hair / Cape Silhouette
+		var head_center := Vector2(1.0 * f, -58.0)
+		var hair_col := _resolve_hair_color()
+		draw_circle(head_center + Vector2(-4.0 * f, 4.0), 23.0, hair_col.darkened(0.10))
+
+		# Side Ribbon / Ponytail for Nazuna or Hair Accent
+		if unit_data.get_asset_character_id() == "nazuna":
+			var bow_pos := head_center + Vector2(-17.0 * f, -12.0)
+			draw_circle(bow_pos, 7.5, Color("#25966B"))
+			draw_circle(bow_pos + Vector2(-5.0 * f, 6.0), 5.0, Color("#1D7A56"))
+
+		# Face (Large expressive Anime Chibi head — ~1.2 heads ratio)
+		draw_circle(head_center, 20.5, skin)
+		draw_arc(head_center, 20.5, 0.0, TAU, 24, outline, 2.0, true)
+
+		# Bangs / Hair Crown (consistent non-self-intersecting winding for both facing directions)
+		var crown := PackedVector2Array([
+			head_center + Vector2(-21.0, -2.0),
+			head_center + Vector2(-18.0, -17.0),
+			head_center + Vector2(0.0, -24.0),
+			head_center + Vector2(18.0, -17.0),
+			head_center + Vector2(21.0, -2.0),
+			head_center + Vector2(10.0, -10.0),
+			head_center + Vector2(0.0, -6.0),
+			head_center + Vector2(-10.0, -10.0),
+		])
+		draw_colored_polygon(crown, hair_col)
+		draw_polyline(crown, outline, 1.8, true)
+
+		# Three-quarter Anime Eyes (shifted subtly toward facing_sign so single-direction reads cleanly!)
+		var eye_col := primary.darkened(0.15) if unit_data.faction == CombatEnums.Faction.PLAYER else Color("#C83E4D")
+		var eye_front := head_center + Vector2(9.5 * f, 1.0)
+		var eye_near := head_center + Vector2(-1.5 * f, 1.0)
+		for ep in [eye_front, eye_near]:
+			draw_circle(ep, 4.0, eye_col)
+			draw_circle(ep + Vector2(1.2 * f, -1.2), 1.4, Color.WHITE)
+
+		# Cheek blush for allies
+		if unit_data.faction == CombatEnums.Faction.PLAYER:
+			draw_circle(head_center + Vector2(13.0 * f, 6.5), 2.8, Color(0.96, 0.56, 0.62, 0.45))
+			draw_circle(head_center + Vector2(-4.5 * f, 6.5), 2.8, Color(0.96, 0.56, 0.62, 0.45))
+
+		# Small smile / fierce brow
+		if unit_data.faction == CombatEnums.Faction.PLAYER:
+			draw_arc(head_center + Vector2(4.0 * f, 7.5), 3.2, 0.15, PI - 0.15, 8, Color("#8A4A4A"), 1.6, true)
+		else:
+			draw_line(head_center + Vector2(1.0 * f, 9.0), head_center + Vector2(7.0 * f, 9.0), outline, 2.0, true)
+
+	func _resolve_hair_color() -> Color:
+		match unit_data.get_asset_character_id():
+			"nazuna":
+				return Color("#E5EAF0") # Silver-white hair per Nazuna concept sheet
+			"kanna":
+				return Color("#ED9250")
+			"sumire":
+				return Color("#7953B5")
+			"nadeshiko":
+				return Color("#D979A5")
+			"hitomi":
+				return Color("#79BCE0")
+			_:
+				return unit_data.primary_color.darkened(0.18)
+
+
+class _ChibiWeapon2D extends Node2D:
+	## Class-identifiable 2D weapon (kept visible on Nazuna & all classes during Run / Attack / EX)
+	var unit_data: UnitData
+	var facing_sign: float = 1.0
+
+	func _draw() -> void:
+		if unit_data == null:
+			return
+		var f := facing_sign
+		var outline := Color("#231F2D")
+		match unit_data.unit_class:
+			CombatEnums.UnitClass.FIGHTER, CombatEnums.UnitClass.ASSASSIN:
+				# Magitech Arming Sword (Nazuna's emerald-accented blade)
+				var blade := PackedVector2Array([
+					Vector2(2.0 * f, -3.5),
+					Vector2(34.0 * f, -2.5),
+					Vector2(42.0 * f, 0.0),
+					Vector2(34.0 * f, 2.5),
+					Vector2(2.0 * f, 3.5),
+				])
+				draw_colored_polygon(blade, Color("#E7EDF2"))
+				draw_polyline(blade + PackedVector2Array([blade[0]]), outline, 1.8, true)
+				draw_line(Vector2(6.0 * f, 0.0), Vector2(30.0 * f, 0.0), unit_data.primary_color, 2.2, true)
+				# Crossguard & grip
+				draw_line(Vector2(2.0 * f, -8.0), Vector2(2.0 * f, 8.0), Color("#D2B678"), 3.4, true)
+				draw_line(Vector2(-7.0 * f, 0.0), Vector2(2.0 * f, 0.0), Color("#264A3B"), 3.6, true)
+
+			CombatEnums.UnitClass.ARCHER:
+				# Curved modern bow
+				var bow_pts := PackedVector2Array([
+					Vector2(4.0 * f, -22.0),
+					Vector2(16.0 * f, -10.0),
+					Vector2(18.0 * f, 0.0),
+					Vector2(16.0 * f, 10.0),
+					Vector2(4.0 * f, 22.0),
+				])
+				draw_polyline(bow_pts, unit_data.primary_color.darkened(0.15), 3.8, true)
+				draw_line(Vector2(4.0 * f, -21.0), Vector2(4.0 * f, 21.0), Color("#F5E2C3"), 1.5, true)
+
+			CombatEnums.UnitClass.MAGE:
+				# Violet crystal staff
+				draw_line(Vector2(4.0 * f, 16.0), Vector2(10.0 * f, -28.0), Color("#463A59"), 3.8, true)
+				draw_circle(Vector2(10.5 * f, -31.0), 7.5, unit_data.primary_color)
+				draw_circle(Vector2(10.5 * f, -31.0), 3.6, Color("#E7D6FF"))
+
+			CombatEnums.UnitClass.GUARDIAN:
+				# Large front shield
+				var sh := PackedVector2Array([
+					Vector2(4.0 * f, -18.0),
+					Vector2(19.0 * f, -14.0),
+					Vector2(19.0 * f, 12.0),
+					Vector2(11.0 * f, 20.0),
+					Vector2(4.0 * f, 14.0),
+				])
+				draw_colored_polygon(sh, unit_data.primary_color.lightened(0.15))
+				draw_polyline(sh + PackedVector2Array([sh[0]]), outline, 2.2, true)
+				draw_circle(Vector2(11.5 * f, 0.0), 4.5, unit_data.secondary_color)
+
+			_:
+				draw_line(Vector2(0.0, 0.0), Vector2(20.0 * f, -6.0), unit_data.secondary_color, 3.2, true)

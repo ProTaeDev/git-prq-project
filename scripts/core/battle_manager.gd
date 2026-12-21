@@ -1,24 +1,28 @@
 class_name BattleManager
 extends Node
-## Central Combat Simulation Orchestrator.
-## Owns BattleTimer, CostManager, SkillCardManager, DamageCalculator, SkillEngine,
-## and manages CombatUnits + SupportUnits for both factions.
+## Central Combat Simulation Orchestrator (2D Tactical Semi-Auto RPG).
+## Preserves BattleTimer, CostManager, SkillCardManager, DamageCalculator, SkillEngine,
+## M03B Casting Pipeline, M03C Attack Timing, and M03D Short EX Skill Scene.
+## Uses PartySetupManager (Ordered Party Slots 1->4) and Universal Combat AI.
 
 signal units_spawned(player_combat: Array, enemy_combat: Array, player_supports: Array)
 signal skill_selection_changed(selected_index: int, card: SkillCardManager.CardEntry)
 
 var config: BattleConfig
 var damage_matrix: DamageMatrixData
-var formation_manager: FormationManager
+var party_setup: PartySetupManager
 var battle_timer: BattleTimer
 var cost_manager: CostManager
 var card_manager: SkillCardManager
+var enemy_cost_manager: CostManager
+var enemy_card_manager: SkillCardManager
+var competitive_ai: CompetitiveAIController
 var damage_calculator: DamageCalculator
 var skill_engine: SkillEngine
 
 var battle_state: CombatEnums.BattleState = CombatEnums.BattleState.PRE_BATTLE
 var current_stage: StageData
-var units_container: Node3D
+var units_container: Node2D
 
 var player_combat_units: Array[CombatUnit] = []
 var enemy_combat_units: Array[CombatUnit] = []
@@ -29,23 +33,26 @@ var focus_target: CombatUnit = null
 var selected_card_index: int = -1
 var _active_skill_scene: Dictionary = {}
 
-func setup(p_config: BattleConfig, p_matrix: DamageMatrixData, p_formation: FormationManager, p_units_container: Node3D) -> void:
+func setup(p_config: BattleConfig, p_matrix: DamageMatrixData, p_party_setup: PartySetupManager, p_units_container: Node2D) -> void:
 	config = p_config
 	damage_matrix = p_matrix
-	formation_manager = p_formation
+	party_setup = p_party_setup
 	units_container = p_units_container
 
 	battle_timer = BattleTimer.new()
 	cost_manager = CostManager.new()
 	card_manager = SkillCardManager.new()
+	enemy_cost_manager = CostManager.new()
+	enemy_card_manager = SkillCardManager.new()
 	damage_calculator = DamageCalculator.new(damage_matrix)
 	skill_engine = SkillEngine.new(self, damage_calculator, config)
+	competitive_ai = CompetitiveAIController.new(self, enemy_cost_manager, enemy_card_manager, skill_engine, config)
 
 	if not CombatEvents.unit_defeated.is_connected(_on_unit_defeated):
 		CombatEvents.unit_defeated.connect(_on_unit_defeated)
 
 func start_battle(stage: StageData) -> bool:
-	if formation_manager.get_player_combat_count() <= 0:
+	if party_setup.get_player_combat_count() <= 0:
 		return false
 
 	current_stage = stage
@@ -55,33 +62,41 @@ func start_battle(stage: StageData) -> bool:
 	focus_target = null
 	selected_card_index = -1
 
-	# Spawn Player Combat Units
-	for slot in formation_manager.player_grid.keys():
-		var udata: UnitData = formation_manager.player_grid[slot]
-		var unit := _spawn_combat_unit(udata, CombatEnums.Faction.PLAYER, slot)
+	# Spawn Player Combat Units in Ordered Party Slot sequence (Slot 1 -> Slot 4)
+	var p_total: int = party_setup.combat_slots.size()
+	for idx in range(p_total):
+		var udata: UnitData = party_setup.combat_slots[idx]
+		var spawn_pos: Vector2 = party_setup.get_spawn_position_2d(CombatEnums.Faction.PLAYER, idx, p_total, udata.combat_position)
+		var delay: float = float(idx) * config.slot_advance_stagger_sec
+		var unit := _spawn_combat_unit(udata, CombatEnums.Faction.PLAYER, idx, spawn_pos, delay)
 		player_combat_units.append(unit)
 
 	# Spawn Player Support Units (off-field)
-	for sdata in formation_manager.player_supports:
+	for sdata in party_setup.support_slots:
 		var sup := SupportUnit.new()
 		sup.name = "Support_%s" % sdata.unit_id
 		sup.initialize(sdata, CombatEnums.Faction.PLAYER, self)
 		add_child(sup)
 		player_support_units.append(sup)
 
-	# Spawn Enemy Combat Units
-	for slot in formation_manager.enemy_grid.keys():
-		var edata: UnitData = formation_manager.enemy_grid[slot]
-		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, slot)
-		enemy_combat_units.append(unit)
+	# Spawn Enemy Combat & Off-Field Support Units
+	_spawn_enemy_wave()
 
-	# Initialize Cost, Cards (respecting configured Skill Order), Timer
-	cost_manager.configure(config)
+	# Initialize Player Shared Cost & Skill Cards (alive on-field Combat Units only; Support excluded)
+	cost_manager.configure(config, _count_alive_combat_units(CombatEnums.Faction.PLAYER))
 	var all_player_card_owners: Array = []
 	all_player_card_owners.append_array(player_combat_units)
 	all_player_card_owners.append_array(player_support_units)
-	var ordered_ids: Array[String] = formation_manager.skill_order_ids.duplicate()
+	var ordered_ids: Array[String] = party_setup.skill_order_ids.duplicate()
 	card_manager.initialize(all_player_card_owners, config.card_hand_size, ordered_ids.is_empty(), ordered_ids)
+
+	# Initialize Enemy Competitive Shared Cost & Skill Cards (exact same rules as Player!)
+	enemy_cost_manager.configure(config, _count_alive_combat_units(CombatEnums.Faction.ENEMY))
+	var all_enemy_card_owners: Array = []
+	all_enemy_card_owners.append_array(enemy_combat_units)
+	all_enemy_card_owners.append_array(enemy_support_units)
+	enemy_card_manager.initialize(all_enemy_card_owners, config.card_hand_size, true)
+	competitive_ai.reset()
 
 	var duration: float = stage.battle_duration if stage != null else config.default_battle_duration
 	battle_timer.reset(duration)
@@ -114,26 +129,60 @@ func respawn_enemies() -> void:
 	for u in enemy_combat_units:
 		if is_instance_valid(u):
 			u.queue_free()
+	for s in enemy_support_units:
+		if is_instance_valid(s):
+			s.queue_free()
 	enemy_combat_units.clear()
+	enemy_support_units.clear()
 
-	for slot in formation_manager.enemy_grid.keys():
-		var edata: UnitData = formation_manager.enemy_grid[slot]
-		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, slot)
-		enemy_combat_units.append(unit)
+	_spawn_enemy_wave()
+	enemy_cost_manager.configure(config, _count_alive_combat_units(CombatEnums.Faction.ENEMY))
+	var all_enemy_card_owners: Array = []
+	all_enemy_card_owners.append_array(enemy_combat_units)
+	all_enemy_card_owners.append_array(enemy_support_units)
+	enemy_card_manager.initialize(all_enemy_card_owners, config.card_hand_size, true)
+	competitive_ai.reset()
 
-	# If battle had just ended in Victory (and player still has alive units & time), resume seamlessly
 	if battle_state == CombatEnums.BattleState.VICTORY and not battle_timer.is_expired():
 		battle_timer.start()
 		_set_battle_state(CombatEnums.BattleState.RUNNING)
 
 	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
 
-func _spawn_combat_unit(udata: UnitData, faction: CombatEnums.Faction, slot: Vector2i) -> CombatUnit:
+func _spawn_enemy_wave() -> void:
+	var e_total: int = party_setup.enemy_entries.size()
+	for idx in range(e_total):
+		var entry: PartySetupManager.EnemySpawnEntry = party_setup.enemy_entries[idx]
+		var edata: UnitData = entry.unit_data
+		var spawn_pos: Vector2 = party_setup.get_spawn_position_2d(
+			CombatEnums.Faction.ENEMY,
+			idx,
+			e_total,
+			edata.combat_position,
+			entry.spawn_lane
+		)
+		var delay: float = float(idx) * (config.slot_advance_stagger_sec * 0.6)
+		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, idx, spawn_pos, delay)
+		enemy_combat_units.append(unit)
+
+	for sdata in party_setup.enemy_support_slots:
+		var esup := SupportUnit.new()
+		esup.name = "EnemySupport_%s" % sdata.unit_id
+		esup.initialize(sdata, CombatEnums.Faction.ENEMY, self)
+		add_child(esup)
+		enemy_support_units.append(esup)
+
+func is_competitive_enemy_active() -> bool:
+	if party_setup == null:
+		return false
+	return party_setup.pvp_mode or party_setup.enemy_ai_profile == "COMPETITIVE"
+
+func _spawn_combat_unit(udata: UnitData, faction: CombatEnums.Faction, slot_idx: int, spawn_pos: Vector2, entry_delay: float) -> CombatUnit:
 	var unit := CombatUnit.new()
-	unit.name = "%s_%s_%d_%d" % ["P" if faction == CombatEnums.Faction.PLAYER else "E", udata.unit_id, slot.x, slot.y]
+	unit.name = "%s_%s_%d" % ["P" if faction == CombatEnums.Faction.PLAYER else "E", udata.unit_id, slot_idx]
 	units_container.add_child(unit)
-	unit.global_position = formation_manager.get_slot_world_position(faction, slot)
-	unit.initialize(udata, faction, slot, self)
+	unit.global_position = spawn_pos
+	unit.initialize(udata, faction, slot_idx, self, entry_delay)
 	return unit
 
 func _clear_units() -> void:
@@ -175,9 +224,6 @@ func _start_skill_scene(caster: Node, skill: SkillData, validation: Dictionary) 
 		"duration": dur,
 	}
 	if caster is CombatUnit and is_instance_valid(caster):
-		var target_pos: Vector3 = validation.get("resolved_pos", caster.global_position)
-		if validation.get("resolved_unit", null) != caster:
-			caster.face_position(target_pos)
 		caster.anim_state = CombatEnums.UnitAnimState.SKILL_CAST
 	CombatEvents.skill_scene_started.emit(caster, skill, dur)
 
@@ -189,7 +235,6 @@ func _finish_skill_scene() -> void:
 	var validation: Dictionary = _active_skill_scene["validation"]
 	_active_skill_scene.clear()
 	CombatEvents.skill_scene_ended.emit(caster, skill)
-	# Proceed directly into the M03B Casting Pipeline (never duplicates cost or damage)
 	if is_instance_valid(caster) and caster.is_alive():
 		skill_engine.execute_ex_skill(caster, skill, validation)
 
@@ -213,6 +258,9 @@ func _process(delta: float) -> void:
 		return
 
 	cost_manager.step(b_delta)
+	if is_competitive_enemy_active():
+		enemy_cost_manager.step(b_delta)
+		competitive_ai.step(b_delta)
 	skill_engine.step(b_delta)
 
 	var all_combat := get_all_combat_units()
@@ -225,26 +273,25 @@ func _process(delta: float) -> void:
 	for s in player_support_units:
 		if is_instance_valid(s):
 			s.step_simulation(b_delta, skill_engine)
+	for s in enemy_support_units:
+		if is_instance_valid(s):
+			s.step_simulation(b_delta, skill_engine)
 
 	_check_victory_or_defeat()
 
 func _check_victory_or_defeat() -> void:
-	# Rule: Check Victory before Timeout if both occur on the same simulation tick.
 	var alive_enemies := 0
 	for e in enemy_combat_units:
 		if is_instance_valid(e) and e.is_alive():
 			alive_enemies += 1
-
 	if alive_enemies == 0:
 		_end_battle(true, "All enemies defeated!")
 		return
 
-	# Rule: Support units remaining off-field cannot keep battle alive if all Combat Units fall.
 	var alive_players := 0
 	for p in player_combat_units:
 		if is_instance_valid(p) and p.is_alive():
 			alive_players += 1
-
 	if alive_players == 0:
 		_end_battle(false, "All party Combat Units defeated.")
 		return
@@ -287,7 +334,6 @@ func set_focus_target(unit: CombatUnit) -> void:
 		focus_target = null
 	CombatEvents.focus_target_changed.emit(focus_target)
 
-## Skill Selection Flow: Select -> Check Cost -> Aim/Validate -> Confirm -> Consume Cost -> Execute -> Rotate
 func select_skill_card(hand_index: int) -> bool:
 	if battle_state != CombatEnums.BattleState.RUNNING or is_in_skill_scene():
 		return false
@@ -320,7 +366,7 @@ func get_selected_card() -> SkillCardManager.CardEntry:
 		return null
 	return card_manager.get_card_at(selected_card_index)
 
-func preview_selected_skill(cursor_world_pos: Vector3, hovered_unit: Node) -> Dictionary:
+func preview_selected_skill(cursor_world_pos: Vector2, hovered_unit: Node) -> Dictionary:
 	var card := get_selected_card()
 	if card == null:
 		return {}
@@ -342,8 +388,7 @@ func preview_selected_skill(cursor_world_pos: Vector3, hovered_unit: Node) -> Di
 		validation["resolved_unit"].set_target_highlight(true, false)
 	return validation
 
-## Confirms the currently selected EX Skill. Never consumes Cost if target is invalid or out of range.
-func confirm_selected_skill(cursor_world_pos: Vector3, hovered_unit: Node) -> Dictionary:
+func confirm_selected_skill(cursor_world_pos: Vector2, hovered_unit: Node) -> Dictionary:
 	if is_in_skill_scene():
 		return { "executed": false, "reason": "Skill Scene in progress" }
 	var card := get_selected_card()
@@ -365,7 +410,6 @@ func confirm_selected_skill(cursor_world_pos: Vector3, hovered_unit: Node) -> Di
 		config
 	)
 	if not validation.get("valid", false):
-		# Invalid target or out of range: MUST NOT consume cost!
 		return { "executed": false, "reason": validation.get("reason", "Invalid target") }
 
 	if not cost_manager.spend(card.skill_data.cost):
@@ -404,6 +448,14 @@ func _clear_all_target_highlights() -> void:
 		if is_instance_valid(u):
 			u.set_target_highlight(false)
 
+func _count_alive_combat_units(target_faction: CombatEnums.Faction) -> int:
+	var list := player_combat_units if target_faction == CombatEnums.Faction.PLAYER else enemy_combat_units
+	var count := 0
+	for u in list:
+		if is_instance_valid(u) and u.is_alive():
+			count += 1
+	return count
+
 func _on_unit_defeated(unit: Node, _killer: Node) -> void:
 	skill_engine.cancel_casts_for_unit(unit)
 	if unit == focus_target:
@@ -412,3 +464,11 @@ func _on_unit_defeated(unit: Node, _killer: Node) -> void:
 	if sel != null and sel.owner_unit == unit:
 		cancel_skill_selection()
 	card_manager.remove_cards_for_unit(unit)
+	enemy_card_manager.remove_cards_for_unit(unit)
+	# Immediately update Shared Cost regeneration on whichever side lost an on-field Combat Unit (off-field Support excluded)
+	if unit is CombatUnit:
+		var cu := unit as CombatUnit
+		if cu.faction == CombatEnums.Faction.PLAYER:
+			cost_manager.set_active_combat_units(_count_alive_combat_units(CombatEnums.Faction.PLAYER))
+		else:
+			enemy_cost_manager.set_active_combat_units(_count_alive_combat_units(CombatEnums.Faction.ENEMY))

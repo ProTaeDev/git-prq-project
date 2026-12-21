@@ -1,58 +1,33 @@
 class_name GameDataRegistry
 extends RefCounted
-## Data-driven factory/registry for PRQ Combat Prototype 001.
-## Builds all Wildflowers characters, EX Skills, Behavior Profiles, Enemies, and Test Scenarios.
-## Every value is a Resource property so it can be edited via Inspector or Debug Panel.
+## Data-driven factory/registry for PRQ 2D Combat Prototype.
+## Class defines identity. CombatPosition defines initial placement. Attack Range defines movement.
 
 var config: BattleConfig
 var damage_matrix: DamageMatrixData
-var behaviors: Dictionary = {} # id -> BehaviorProfileData
 var wildflowers: Array[UnitData] = []
 var wildflowers_by_id: Dictionary = {}
+var custom_characters: Array[UnitData] = []
+var custom_by_id: Dictionary = {}
 var enemies_by_id: Dictionary = {}
 var stages: Array[StageData] = []
 
 func initialize() -> void:
 	config = BattleConfig.new()
 	damage_matrix = DamageMatrixData.new()
-	_build_behaviors()
 	_build_wildflowers()
 	_build_enemies()
 	_build_stages()
 
-func _build_behaviors() -> void:
-	behaviors["melee_fighter"] = _make_behavior("melee_fighter", "Melee Fighter", CombatEnums.BehaviorArchetype.MELEE_FIGHTER, CombatEnums.TargetingPolicy.NEAREST_ENEMY, false, false, false)
-	behaviors["ranged_archer"] = _make_behavior("ranged_archer", "Ranged Archer", CombatEnums.BehaviorArchetype.RANGED_ARCHER, CombatEnums.TargetingPolicy.NEAREST_ENEMY, true, true, false)
-	behaviors["ranged_mage"] = _make_behavior("ranged_mage", "Ranged Mage", CombatEnums.BehaviorArchetype.RANGED_MAGE, CombatEnums.TargetingPolicy.NEAREST_ENEMY, true, true, false)
-	behaviors["protective_tank"] = _make_behavior("protective_tank", "Protective Tank", CombatEnums.BehaviorArchetype.PROTECTIVE_TANK, CombatEnums.TargetingPolicy.THREATENED_ALLY_PROTECTOR, false, false, true)
-	behaviors["off_field_support"] = _make_behavior("off_field_support", "Off-Field Support", CombatEnums.BehaviorArchetype.OFF_FIELD_SUPPORT, CombatEnums.TargetingPolicy.LOWEST_HP_ALLY, false, false, false)
-
-	behaviors["enemy_fighter"] = _make_behavior("enemy_fighter", "Enemy Fighter", CombatEnums.BehaviorArchetype.ENEMY_FIGHTER, CombatEnums.TargetingPolicy.NEAREST_ENEMY, false, false, false)
-	behaviors["enemy_archer"] = _make_behavior("enemy_archer", "Enemy Archer", CombatEnums.BehaviorArchetype.ENEMY_ARCHER, CombatEnums.TargetingPolicy.NEAREST_ENEMY, true, false, false)
-	behaviors["enemy_guardian"] = _make_behavior("enemy_guardian", "Enemy Guardian", CombatEnums.BehaviorArchetype.ENEMY_GUARDIAN, CombatEnums.TargetingPolicy.NEAREST_ENEMY, false, false, true)
-	behaviors["enemy_assassin"] = _make_behavior("enemy_assassin", "Enemy Assassin", CombatEnums.BehaviorArchetype.ENEMY_ASSASSIN, CombatEnums.TargetingPolicy.BACKLINE_PRIORITY, false, false, false)
-	behaviors["enemy_mage"] = _make_behavior("enemy_mage", "Enemy Mage", CombatEnums.BehaviorArchetype.ENEMY_MAGE, CombatEnums.TargetingPolicy.NEAREST_ENEMY, true, false, false)
-
-func _make_behavior(id: String, dname: String, arch: CombatEnums.BehaviorArchetype, pol: CombatEnums.TargetingPolicy, ranged: bool, kite: bool, protector: bool) -> BehaviorProfileData:
-	var b := BehaviorProfileData.new()
-	b.profile_id = id
-	b.display_name = dname
-	b.archetype = arch
-	b.targeting_policy = pol
-	b.is_ranged = ranged
-	b.can_kite = kite
-	b.is_protector = protector
-	return b
-
 func _build_wildflowers() -> void:
-	# 1. Nazuna — Fighter (R*, Slash, Combat, Initial Party)
+	# 1. Nazuna — Fighter (R*, Slash, Combat, FRONT, Initial Party)
 	var nazuna_ex := SkillData.new()
 	nazuna_ex.skill_id = "ex_shepherds_arc"
 	nazuna_ex.display_name = "Shepherd's Arc"
 	nazuna_ex.description = "Directional 120 deg cone slash dealing 250% ATK Slash damage."
 	nazuna_ex.cost = 2.0
 	nazuna_ex.targeting_type = CombatEnums.TargetingType.DIRECTIONAL_CONE
-	nazuna_ex.skill_reach = 2.0
+	nazuna_ex.skill_reach = 2.2
 	nazuna_ex.effect_angle_deg = 120.0
 	nazuna_ex.attack_type = CombatEnums.AttackType.SLASH
 	nazuna_ex.damage_multiplier = 2.5
@@ -68,24 +43,27 @@ func _build_wildflowers() -> void:
 	nazuna.faction = CombatEnums.Faction.PLAYER
 	nazuna.unit_type = CombatEnums.UnitType.COMBAT
 	nazuna.unit_class = CombatEnums.UnitClass.FIGHTER
+	nazuna.combat_position = CombatEnums.CombatPosition.FRONT # T02-01: Keep Frontline Fighter identity; increased attack_range gives Middle flexibility
 	nazuna.rarity = CombatEnums.Rarity.R
 	nazuna.is_initial_party = true
 	nazuna.primary_color = Color("#25966B")
 	nazuna.secondary_color = Color("#F0F1ED")
-	nazuna.custom_model_scene_path = "res://assets/models/nazuna.glb"
-	nazuna.custom_model_script = Nazuna3DModel
+	nazuna.sprite_frames_dir = "res://assets/sprites/nazuna"
+	nazuna.ex_cutin_texture_path = "res://assets/sprites/nazuna/ex_cutin.png"
+	nazuna.ex_voice_path = "res://assets/audio/voices/nazuna/nazuna_ex_skill.wav"
+	nazuna.run_anim_fps = 12.0
 	nazuna.attack_type = CombatEnums.AttackType.SLASH
 	nazuna.defense_type = CombatEnums.DefenseType.MEDIUM
 	nazuna.max_hp = 1250.0
 	nazuna.atk = 135.0
 	nazuna.attack_speed = 1.05
-	nazuna.move_speed = 2.0
-	nazuna.attack_range = 1.0
-	nazuna.behavior_profile = behaviors["melee_fighter"]
+	nazuna.move_speed = 2.05
+	nazuna.attack_range = 1.75
+	nazuna.is_ranged_projectile = false
 	nazuna.ex_skill = nazuna_ex
 	_register_wildflower(nazuna)
 
-	# 2. Kanna — Archer (SR, Pierce, Combat, Initial Party)
+	# 2. Kanna — Archer (SR, Pierce, Combat, BACK, Initial Party)
 	var kanna_ex := SkillData.new()
 	kanna_ex.skill_id = "ex_thorn_shot"
 	kanna_ex.display_name = "Thorn Shot"
@@ -95,7 +73,7 @@ func _build_wildflowers() -> void:
 	kanna_ex.cast_range = 8.0
 	kanna_ex.attack_type = CombatEnums.AttackType.PIERCE
 	kanna_ex.damage_multiplier = 5.0
-	kanna_ex.projectile_speed = 18.0
+	kanna_ex.projectile_speed = 14.0
 	kanna_ex.preparation_time = 0.65
 	kanna_ex.recovery_time = 0.35
 	kanna_ex.accent_color = Color("#ED9250")
@@ -108,23 +86,31 @@ func _build_wildflowers() -> void:
 	kanna.faction = CombatEnums.Faction.PLAYER
 	kanna.unit_type = CombatEnums.UnitType.COMBAT
 	kanna.unit_class = CombatEnums.UnitClass.ARCHER
+	kanna.combat_position = CombatEnums.CombatPosition.BACK
 	kanna.rarity = CombatEnums.Rarity.SR
 	kanna.is_initial_party = true
 	kanna.primary_color = Color("#ED9250")
 	kanna.secondary_color = Color("#F5E2C3")
+	kanna.sprite_frames_dir = "res://assets/sprites/kanna"
+	kanna.ex_cutin_texture_path = "res://assets/sprites/kanna/ex_cutin.png"
+	kanna.ex_voice_path = "res://assets/audio/voices/kanna/kanna_ex_skill.wav"
+	kanna.run_anim_fps = 8.0
 	kanna.attack_type = CombatEnums.AttackType.PIERCE
 	kanna.defense_type = CombatEnums.DefenseType.LIGHT
 	kanna.max_hp = 920.0
 	kanna.atk = 145.0
 	kanna.attack_speed = 0.95
+	kanna.attack_windup_time = 0.44
+	kanna.attack_execution_time = 0.14
+	kanna.attack_recovery_time = 0.30
 	kanna.move_speed = 1.85
 	kanna.attack_range = 5.0
-	kanna.projectile_speed = 14.0
-	kanna.behavior_profile = behaviors["ranged_archer"]
+	kanna.is_ranged_projectile = true
+	kanna.projectile_speed = 11.0
 	kanna.ex_skill = kanna_ex
 	_register_wildflower(kanna)
 
-	# 3. Hitomi — Cleric (R, Support, Initial Party)
+	# 3. Hitomi — Priest (R, Off-field Support, Initial Party)
 	var hitomi_ex := SkillData.new()
 	hitomi_ex.skill_id = "ex_dewdrop_balm"
 	hitomi_ex.display_name = "Dewdrop Balm"
@@ -152,21 +138,22 @@ func _build_wildflowers() -> void:
 	hitomi.personality_tag = "Kindhearted Girl"
 	hitomi.faction = CombatEnums.Faction.PLAYER
 	hitomi.unit_type = CombatEnums.UnitType.SUPPORT
-	hitomi.unit_class = CombatEnums.UnitClass.CLERIC
+	hitomi.unit_class = CombatEnums.UnitClass.PRIEST
+	hitomi.combat_position = CombatEnums.CombatPosition.BACK
 	hitomi.rarity = CombatEnums.Rarity.R
 	hitomi.is_initial_party = true
 	hitomi.primary_color = Color("#79BCE0")
 	hitomi.secondary_color = Color("#F8F8F5")
+	hitomi.ex_voice_path = "res://assets/audio/voices/hitomi/hitomi_ex_skill.wav"
 	hitomi.attack_type = CombatEnums.AttackType.NONE
 	hitomi.defense_type = CombatEnums.DefenseType.LIGHT
 	hitomi.max_hp = 800.0
 	hitomi.atk = 130.0
-	hitomi.behavior_profile = behaviors["off_field_support"]
 	hitomi.ex_skill = hitomi_ex
 	hitomi.basic_skill = hitomi_basic
 	_register_wildflower(hitomi)
 
-	# 4. Sumire — Mage (SSR, Magic, Combat)
+	# 4. Sumire — Mage (SSR, Magic, Combat, BACK)
 	var violet_slow := StatusEffectData.new()
 	violet_slow.effect_id = "violet_mist_slow"
 	violet_slow.display_name = "Violet Mist Slow"
@@ -182,8 +169,8 @@ func _build_wildflowers() -> void:
 	sumire_ex.description = "Circular Magic AoE (300% ATK) + 30% Movement Slow for 6s."
 	sumire_ex.cost = 4.0
 	sumire_ex.targeting_type = CombatEnums.TargetingType.CIRCULAR_GROUND
-	sumire_ex.cast_range = 5.0
-	sumire_ex.effect_radius = 2.5
+	sumire_ex.cast_range = 5.5
+	sumire_ex.effect_radius = 2.2
 	sumire_ex.attack_type = CombatEnums.AttackType.MAGIC
 	sumire_ex.damage_multiplier = 3.0
 	sumire_ex.status_effects = [violet_slow]
@@ -200,23 +187,25 @@ func _build_wildflowers() -> void:
 	sumire.faction = CombatEnums.Faction.PLAYER
 	sumire.unit_type = CombatEnums.UnitType.COMBAT
 	sumire.unit_class = CombatEnums.UnitClass.MAGE
+	sumire.combat_position = CombatEnums.CombatPosition.BACK
 	sumire.rarity = CombatEnums.Rarity.SSR
 	sumire.is_initial_party = false
 	sumire.primary_color = Color("#7953B5")
 	sumire.secondary_color = Color("#34303E")
+	sumire.ex_voice_path = "res://assets/audio/voices/sumire/sumire_ex_skill.wav"
 	sumire.attack_type = CombatEnums.AttackType.MAGIC
 	sumire.defense_type = CombatEnums.DefenseType.ARCANE
 	sumire.max_hp = 960.0
 	sumire.atk = 155.0
 	sumire.attack_speed = 0.85
-	sumire.move_speed = 1.7
-	sumire.attack_range = 4.0
-	sumire.projectile_speed = 11.0
-	sumire.behavior_profile = behaviors["ranged_mage"]
+	sumire.move_speed = 1.75
+	sumire.attack_range = 4.2
+	sumire.is_ranged_projectile = true
+	sumire.projectile_speed = 9.5
 	sumire.ex_skill = sumire_ex
 	_register_wildflower(sumire)
 
-	# 5. Nadeshiko — Tank (SR, Pierce [placeholder], Combat)
+	# 5. Nadeshiko — Guardian (SR, Pierce [placeholder], Combat, FRONT)
 	var nadeshiko_ex := SkillData.new()
 	nadeshiko_ex.skill_id = "ex_pink_warden"
 	nadeshiko_ex.display_name = "Pink Warden"
@@ -236,64 +225,97 @@ func _build_wildflowers() -> void:
 	nadeshiko.personality_tag = "Cool Beauty"
 	nadeshiko.faction = CombatEnums.Faction.PLAYER
 	nadeshiko.unit_type = CombatEnums.UnitType.COMBAT
-	nadeshiko.unit_class = CombatEnums.UnitClass.TANK
+	nadeshiko.unit_class = CombatEnums.UnitClass.GUARDIAN
+	nadeshiko.combat_position = CombatEnums.CombatPosition.FRONT
 	nadeshiko.rarity = CombatEnums.Rarity.SR
 	nadeshiko.is_initial_party = false
 	nadeshiko.primary_color = Color("#D979A5")
 	nadeshiko.secondary_color = Color("#F6DFE9")
-	nadeshiko.attack_type = CombatEnums.AttackType.PIERCE # Confirmed placeholder
+	nadeshiko.ex_voice_path = "res://assets/audio/voices/nadeshiko/nadeshiko_ex_skill.wav"
+	nadeshiko.attack_type = CombatEnums.AttackType.PIERCE
 	nadeshiko.defense_type = CombatEnums.DefenseType.HEAVY
 	nadeshiko.max_hp = 2150.0
 	nadeshiko.atk = 105.0
 	nadeshiko.attack_speed = 0.85
-	nadeshiko.move_speed = 1.75
-	nadeshiko.attack_range = 1.0
-	nadeshiko.visual_scale = 1.08
-	nadeshiko.behavior_profile = behaviors["protective_tank"]
+	nadeshiko.move_speed = 1.85
+	nadeshiko.attack_range = 1.1
+	nadeshiko.is_ranged_projectile = false
+	nadeshiko.visual_scale = 1.06
 	nadeshiko.ex_skill = nadeshiko_ex
 	_register_wildflower(nadeshiko)
 
 func _register_wildflower(u: UnitData) -> void:
+	u.base_character_id = u.unit_id
+	u.is_custom_config = false
 	wildflowers.append(u)
 	wildflowers_by_id[u.unit_id] = u
 
+func is_original_character_id(character_id: String) -> bool:
+	return wildflowers_by_id.has(character_id)
+
+func register_custom_character(u: UnitData) -> bool:
+	if u == null or u.unit_id.is_empty() or is_original_character_id(u.unit_id):
+		return false
+	u.is_custom_config = true
+	if custom_by_id.has(u.unit_id):
+		for i in range(custom_characters.size()):
+			if custom_characters[i].unit_id == u.unit_id:
+				custom_characters[i] = u
+				break
+	else:
+		custom_characters.append(u)
+	custom_by_id[u.unit_id] = u
+	return true
+
+func unregister_custom_character(config_id: String) -> void:
+	custom_by_id.erase(config_id)
+	for i in range(custom_characters.size() - 1, -1, -1):
+		if custom_characters[i].unit_id == config_id:
+			custom_characters.remove_at(i)
+
+func get_all_playable_characters() -> Array[UnitData]:
+	var all: Array[UnitData] = []
+	all.append_array(wildflowers)
+	all.append_array(custom_characters)
+	return all
+
 func _build_enemies() -> void:
 	enemies_by_id["thug_light"] = _make_enemy(
-		"thug_light", "Street Thug", CombatEnums.UnitClass.FIGHTER,
+		"thug_light", "Street Thug", CombatEnums.UnitClass.FIGHTER, CombatEnums.CombatPosition.FRONT,
 		CombatEnums.AttackType.SLASH, CombatEnums.DefenseType.LIGHT,
-		1100.0, 72.0, 0.9, 1.75, 1.0, Color("#B8505E"), behaviors["enemy_fighter"]
+		1100.0, 72.0, 0.9, 1.75, 1.1, false, Color("#B8505E")
 	)
 	enemies_by_id["thug_archer"] = _make_enemy(
-		"thug_archer", "Crossbow Punk", CombatEnums.UnitClass.ARCHER,
+		"thug_archer", "Crossbow Punk", CombatEnums.UnitClass.ARCHER, CombatEnums.CombatPosition.BACK,
 		CombatEnums.AttackType.PIERCE, CombatEnums.DefenseType.MEDIUM,
-		1050.0, 78.0, 0.85, 1.55, 4.5, Color("#C47348"), behaviors["enemy_archer"]
+		1050.0, 78.0, 0.85, 1.55, 4.4, true, Color("#C47348")
 	)
 	enemies_by_id["heavy_guardian"] = _make_enemy(
-		"heavy_guardian", "Iron Guardian", CombatEnums.UnitClass.GUARDIAN,
+		"heavy_guardian", "Iron Guardian", CombatEnums.UnitClass.GUARDIAN, CombatEnums.CombatPosition.FRONT,
 		CombatEnums.AttackType.STRIKE, CombatEnums.DefenseType.HEAVY,
-		2600.0, 82.0, 0.72, 1.35, 1.0, Color("#6D7385"), behaviors["enemy_guardian"], 1.15
+		2600.0, 82.0, 0.72, 1.45, 1.15, false, Color("#6D7385"), 1.12
 	)
 	enemies_by_id["backline_sniper"] = _make_enemy(
-		"backline_sniper", "Backline Sniper", CombatEnums.UnitClass.ARCHER,
+		"backline_sniper", "Backline Sniper", CombatEnums.UnitClass.ARCHER, CombatEnums.CombatPosition.BACK,
 		CombatEnums.AttackType.PIERCE, CombatEnums.DefenseType.MEDIUM,
-		1150.0, 120.0, 0.78, 1.45, 5.5, Color("#D65A31"), behaviors["enemy_archer"]
+		1150.0, 120.0, 0.78, 1.45, 5.2, true, Color("#D65A31")
 	)
 	enemies_by_id["shadow_assassin"] = _make_enemy(
-		"shadow_assassin", "Shadow Raider", CombatEnums.UnitClass.ASSASSIN,
+		"shadow_assassin", "Shadow Raider", CombatEnums.UnitClass.ASSASSIN, CombatEnums.CombatPosition.MIDDLE,
 		CombatEnums.AttackType.SLASH, CombatEnums.DefenseType.LIGHT,
-		1350.0, 112.0, 1.15, 2.25, 1.0, Color("#6A4C93"), behaviors["enemy_assassin"]
+		1350.0, 112.0, 1.15, 2.20, 1.1, false, Color("#6A4C93")
 	)
 	enemies_by_id["arcane_caster"] = _make_enemy(
-		"arcane_caster", "Arcane Acolyte", CombatEnums.UnitClass.MAGE,
+		"arcane_caster", "Arcane Acolyte", CombatEnums.UnitClass.MAGE, CombatEnums.CombatPosition.BACK,
 		CombatEnums.AttackType.MAGIC, CombatEnums.DefenseType.ARCANE,
-		1300.0, 105.0, 0.80, 1.5, 4.5, Color("#564787"), behaviors["enemy_mage"]
+		1300.0, 105.0, 0.80, 1.5, 4.5, true, Color("#564787")
 	)
 
 func _make_enemy(
-	id: String, dname: String, uclass: CombatEnums.UnitClass,
+	id: String, dname: String, uclass: CombatEnums.UnitClass, cpos: CombatEnums.CombatPosition,
 	atk_t: CombatEnums.AttackType, def_t: CombatEnums.DefenseType,
 	hp: float, atk: float, aspd: float, mspd: float, rng: float,
-	col: Color, prof: BehaviorProfileData, vscale: float = 1.0
+	ranged: bool, col: Color, vscale: float = 1.0
 ) -> UnitData:
 	var e := UnitData.new()
 	e.unit_id = id
@@ -301,6 +323,7 @@ func _make_enemy(
 	e.faction = CombatEnums.Faction.ENEMY
 	e.unit_type = CombatEnums.UnitType.COMBAT
 	e.unit_class = uclass
+	e.combat_position = cpos
 	e.attack_type = atk_t
 	e.defense_type = def_t
 	e.max_hp = hp
@@ -308,10 +331,11 @@ func _make_enemy(
 	e.attack_speed = aspd
 	e.move_speed = mspd
 	e.attack_range = rng
+	e.is_ranged_projectile = ranged
+	e.projectile_speed = 9.5
 	e.primary_color = col
 	e.secondary_color = Color("#2C2836")
 	e.visual_scale = vscale
-	e.behavior_profile = prof
 	return e
 
 func _build_stages() -> void:
@@ -319,63 +343,83 @@ func _build_stages() -> void:
 	var s1 := StageData.new()
 	s1.stage_id = "Stage 01"
 	s1.stage_name = "First Encounter"
-	s1.description = "Test basic combat, Shepherd's Arc cone AoE, Thorn Shot, Dewdrop Balm, and card rotation."
-	s1.enemy_intel_summary = "Intel: Group of street thugs — Light melee fighters in front, Medium ranged units behind."
-	s1.default_player_ids = ["nazuna", "kanna", "hitomi"]
-	s1.default_player_slots = { "nazuna": Vector2i(2, 1), "kanna": Vector2i(0, 1) }
-	s1.enemy_placements = [
-		{ "unit_id": "thug_light", "slot": Vector2i(0, 0) },
-		{ "unit_id": "thug_light", "slot": Vector2i(0, 1) },
-		{ "unit_id": "thug_light", "slot": Vector2i(0, 2) },
-		{ "unit_id": "thug_archer", "slot": Vector2i(2, 1) },
-	]
+	s1.description = "2D Battlefield basics: Ordered Party Slots, Universal Combat AI, Cone AoE, Thorn Shot, and Heal."
+	s1.enemy_intel_summary = "Enemies: 3× Street Thug (Light / Red), 1× Crossbow Punk (Medium / Yellow)."
+	s1.default_combat_ids = ["nazuna", "kanna"]
+	s1.default_support_ids = ["hitomi"]
+	s1.enemy_unit_ids = ["thug_light", "thug_light", "thug_light", "thug_archer"]
 	stages.append(s1)
 
 	# Stage 02 — Backline Threat
 	var s2 := StageData.new()
 	s2.stage_id = "Stage 02"
 	s2.stage_name = "Backline Threat"
-	s2.description = "Test Kanna's long-range Thorn Shot sniping high-priority backline threats behind a Guardian."
-	s2.enemy_intel_summary = "Intel: Heavy Iron Guardian anchoring the frontline with dangerous Backline Snipers behind."
-	s2.default_player_ids = ["nazuna", "kanna", "hitomi"]
-	s2.default_player_slots = { "nazuna": Vector2i(2, 1), "kanna": Vector2i(0, 0) }
-	s2.enemy_placements = [
-		{ "unit_id": "heavy_guardian", "slot": Vector2i(0, 1) },
-		{ "unit_id": "thug_light", "slot": Vector2i(0, 2) },
-		{ "unit_id": "backline_sniper", "slot": Vector2i(2, 0) },
-		{ "unit_id": "backline_sniper", "slot": Vector2i(2, 2) },
-	]
+	s2.description = "Test Kanna sniping backline enemies while melee engages Iron Guardian."
+	s2.enemy_intel_summary = "Enemies: 1× Iron Guardian (Heavy), 1× Street Thug (Light), 2× Backline Sniper (Medium)."
+	s2.default_combat_ids = ["nazuna", "kanna"]
+	s2.default_support_ids = ["hitomi"]
+	s2.enemy_unit_ids = ["heavy_guardian", "thug_light", "backline_sniper", "backline_sniper"]
 	stages.append(s2)
 
 	# Stage 03 — Violet Mist
 	var s3 := StageData.new()
 	s3.stage_id = "Stage 03"
 	s3.stage_name = "Violet Mist"
-	s3.description = "Add Sumire! Test Magic AoE vs Heavy Defense and 30% Movement Slow crowd control."
-	s3.enemy_intel_summary = "Intel: Advancing Heavy Guardians and melee fighters. Magic AoE & Slow recommended."
-	s3.default_player_ids = ["nazuna", "kanna", "sumire", "hitomi"]
-	s3.default_player_slots = { "nazuna": Vector2i(2, 1), "kanna": Vector2i(0, 0), "sumire": Vector2i(0, 2) }
-	s3.enemy_placements = [
-		{ "unit_id": "heavy_guardian", "slot": Vector2i(0, 0) },
-		{ "unit_id": "heavy_guardian", "slot": Vector2i(0, 2) },
-		{ "unit_id": "thug_light", "slot": Vector2i(1, 1) },
-		{ "unit_id": "thug_archer", "slot": Vector2i(2, 1) },
-	]
+	s3.description = "Test Sumire's Magic AoE + Slow against approaching Heavy Guardians."
+	s3.enemy_intel_summary = "Enemies: 2× Iron Guardian (Heavy), 1× Street Thug (Light), 1× Crossbow Punk (Medium)."
+	s3.default_combat_ids = ["nazuna", "kanna", "sumire"]
+	s3.default_support_ids = ["hitomi"]
+	s3.enemy_unit_ids = ["heavy_guardian", "heavy_guardian", "thug_light", "thug_archer"]
 	stages.append(s3)
 
-	# Stage 04 — Pink Warden
+	# Stage 04 — Wildflowers Full Party (Tests Slot 1 Mage / Slot 2 Guardian Range Pass-Through!)
 	var s4 := StageData.new()
 	s4.stage_id = "Stage 04"
-	s4.stage_name = "Pink Warden"
-	s4.description = "Full Wildflowers Party! Test Nadeshiko's Protective Tank intercept behavior and Pink Warden Self-Shield."
-	s4.enemy_intel_summary = "Intel: Shadow Raiders diving the backline alongside frontline bruisers and an Arcane caster."
-	s4.default_player_ids = ["nadeshiko", "nazuna", "kanna", "sumire", "hitomi"]
-	s4.default_player_slots = { "nadeshiko": Vector2i(2, 1), "nazuna": Vector2i(2, 0), "kanna": Vector2i(0, 0), "sumire": Vector2i(0, 2) }
+	s4.stage_name = "Wildflowers Full Party"
+	s4.description = "Full Wildflowers team! Try putting Sumire in Slot 1 and Nadeshiko in Slot 2 to watch Universal AI range positioning."
+	s4.enemy_intel_summary = "Enemies: 1× Iron Guardian (Heavy), 2× Shadow Raider (Light), 1× Arcane Acolyte (Arcane)."
+	s4.default_combat_ids = ["nadeshiko", "nazuna", "kanna", "sumire"]
+	s4.default_support_ids = ["hitomi"]
 	s4.allow_full_roster_in_story = true
-	s4.enemy_placements = [
-		{ "unit_id": "heavy_guardian", "slot": Vector2i(0, 1) },
-		{ "unit_id": "shadow_assassin", "slot": Vector2i(0, 0) },
-		{ "unit_id": "shadow_assassin", "slot": Vector2i(0, 2) },
-		{ "unit_id": "arcane_caster", "slot": Vector2i(2, 1) },
-	]
+	s4.enemy_unit_ids = ["heavy_guardian", "shadow_assassin", "shadow_assassin", "arcane_caster"]
 	stages.append(s4)
+
+## Clones any UnitData (Enemy OR Original/Custom Playable) into an independent Enemy combatant/support instance.
+## Core Competitive Principle: "Same Character, Same Combat Rules, Different Decision Logic."
+func clone_as_enemy(template: UnitData) -> UnitData:
+	var copy: UnitData = template.clone_unit_data()
+	copy.display_name = template.display_name if template.faction == CombatEnums.Faction.ENEMY else ("%s [AI]" % template.display_name)
+	copy.faction = CombatEnums.Faction.ENEMY
+	return copy
+
+## Returns all selectable enemy templates: Original Wildflowers, Custom Characters, and standard Enemies.
+func get_enemy_template_catalog() -> Array[UnitData]:
+	var catalog: Array[UnitData] = []
+	for wf in wildflowers:
+		catalog.append(wf)
+	for cu in custom_characters:
+		catalog.append(cu)
+	for e in enemies_by_id.values():
+		catalog.append(e)
+	return catalog
+
+## Looks up a canonical Character/Custom/Enemy UnitData template by ID across all pools.
+func find_template_by_id(character_id: String) -> UnitData:
+	if wildflowers_by_id.has(character_id):
+		return wildflowers_by_id[character_id]
+	if custom_by_id.has(character_id):
+		return custom_by_id[character_id]
+	if enemies_by_id.has(character_id):
+		return enemies_by_id[character_id]
+	return null
+
+## Builds a default Competitive PvP Wildflowers opponent squad (4 Combat + 1 Support Hitomi).
+func build_default_pvp_enemy_party() -> Dictionary:
+	var combat: Array[UnitData] = []
+	var supports: Array[UnitData] = []
+	for uid in ["nadeshiko", "nazuna", "kanna", "sumire"]:
+		if wildflowers_by_id.has(uid):
+			combat.append(clone_as_enemy(wildflowers_by_id[uid]))
+	if wildflowers_by_id.has("hitomi"):
+		supports.append(clone_as_enemy(wildflowers_by_id["hitomi"]))
+	return { "combat": combat, "supports": supports }

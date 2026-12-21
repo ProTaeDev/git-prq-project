@@ -1,6 +1,6 @@
 class_name CombatEnums
 extends RefCounted
-## Core enumerations for Party Re:Quest (PRQ) Combat Prototype.
+## Core enumerations for Party Re:Quest (PRQ) — 2D Tactical Semi-Auto RPG.
 
 enum Faction {
 	PLAYER,
@@ -12,12 +12,17 @@ enum UnitType {
 	SUPPORT,
 }
 
+enum CombatPosition {
+	FRONT,
+	MIDDLE,
+	BACK,
+}
+
 enum UnitClass {
 	FIGHTER,
 	ARCHER,
-	CLERIC,
+	PRIEST,
 	MAGE,
-	TANK,
 	GUARDIAN,
 	ASSASSIN,
 	HEALER,
@@ -62,46 +67,24 @@ enum TargetingType {
 
 enum AIState {
 	IDLE,
+	ADVANCE,
 	ACQUIRE_TARGET,
 	MOVE,
 	ATTACK,
 	CAST_SKILL,
-	PROTECT,
 	DEFEATED,
 }
 
 enum UnitAnimState {
 	IDLE,
-	MOVE,
+	RUN,
 	ATTACK_WINDUP,
 	ATTACK_EXECUTION,
 	ATTACK_RECOVERY,
 	SKILL_CAST,
 	SKILL_RECOVERY,
+	HIT,
 	DEFEATED,
-}
-
-enum BehaviorArchetype {
-	MELEE_FIGHTER,
-	RANGED_ARCHER,
-	RANGED_MAGE,
-	PROTECTIVE_TANK,
-	OFF_FIELD_SUPPORT,
-	ENEMY_FIGHTER,
-	ENEMY_ARCHER,
-	ENEMY_GUARDIAN,
-	ENEMY_ASSASSIN,
-	ENEMY_MAGE,
-	ENEMY_HEALER,
-	ENEMY_BOSS,
-}
-
-enum TargetingPolicy {
-	NEAREST_ENEMY,
-	BACKLINE_PRIORITY,
-	LOWEST_HP_ALLY,
-	THREATENED_ALLY_PROTECTOR,
-	HIGHEST_THREAT,
 }
 
 enum StatusEffectType {
@@ -144,13 +127,20 @@ enum GameMode {
 	SANDBOX,
 }
 
+static func combat_position_name(p: CombatPosition) -> String:
+	match p:
+		CombatPosition.FRONT: return "FRONT"
+		CombatPosition.MIDDLE: return "MID"
+		CombatPosition.BACK: return "BACK"
+		_: return "MID"
+
 static func attack_type_name(t: AttackType) -> String:
 	match t:
 		AttackType.SLASH: return "Slash"
 		AttackType.PIERCE: return "Pierce"
 		AttackType.STRIKE: return "Strike"
 		AttackType.MAGIC: return "Magic"
-		_: return "—"
+		_: return "Neutral"
 
 static func defense_type_name(t: DefenseType) -> String:
 	match t:
@@ -195,9 +185,8 @@ static func unit_class_name(c: UnitClass) -> String:
 	match c:
 		UnitClass.FIGHTER: return "Fighter"
 		UnitClass.ARCHER: return "Archer"
-		UnitClass.CLERIC: return "Cleric"
+		UnitClass.PRIEST: return "Priest"
 		UnitClass.MAGE: return "Mage"
-		UnitClass.TANK: return "Tank"
 		UnitClass.GUARDIAN: return "Guardian"
 		UnitClass.ASSASSIN: return "Assassin"
 		UnitClass.HEALER: return "Healer"

@@ -1,31 +1,38 @@
 extends Node
-## Main Entry Point for Party Re:Quest (PRQ) — Combat Prototype 001.
-## Connects GameDataRegistry, Battlefield3D, BattleManager, TargetingVisuals, VFXController, PreBattleUI, and BattleUI.
+## Main Entry Point for Party Re:Quest (PRQ) — 2D Tactical Semi-Auto Combat Prototype.
+## Connects GameDataRegistry, PartySetupManager, Battlefield2D, BattleManager,
+## SkillTargetingVisuals, VFXController, PreBattleUI, and BattleUI.
 
 var registry: GameDataRegistry
-var formation_manager: FormationManager
-var battlefield: Battlefield3D
+var party_setup: PartySetupManager
+var enemy_preset_manager: EnemyPresetManager
+var character_config_manager: CharacterConfigManager
+var battlefield: Battlefield2D
 var battle_manager: BattleManager
 var targeting_visuals: SkillTargetingVisuals
 var vfx_controller: VFXController
+var bgm_controller: BGMController
 var pre_battle_ui: PreBattleUI
 var battle_ui: BattleUI
-var camera_debug_panel: CameraDebugPanel
 
 var _current_stage: StageData
-var _last_cursor_world: Vector3 = Vector3.ZERO
+var _last_cursor_world: Vector2 = Vector2.ZERO
 var _last_hovered_unit: CombatUnit = null
 
 func _ready() -> void:
 	registry = GameDataRegistry.new()
 	registry.initialize()
 
-	formation_manager = FormationManager.new(registry.config)
+	character_config_manager = CharacterConfigManager.new()
+	character_config_manager.load_all_into_registry(registry)
 
-	battlefield = Battlefield3D.new()
-	battlefield.name = "Battlefield3D"
+	party_setup = PartySetupManager.new(registry.config)
+	enemy_preset_manager = EnemyPresetManager.new()
+
+	battlefield = Battlefield2D.new()
+	battlefield.name = "Battlefield2D"
 	add_child(battlefield)
-	battlefield.setup(registry.config, formation_manager)
+	battlefield.setup(registry.config)
 
 	targeting_visuals = SkillTargetingVisuals.new()
 	targeting_visuals.name = "SkillTargetingVisuals"
@@ -37,12 +44,16 @@ func _ready() -> void:
 	add_child(vfx_controller)
 	vfx_controller.setup(battlefield, registry.config)
 
+	bgm_controller = BGMController.new()
+	bgm_controller.name = "BGMController"
+	add_child(bgm_controller)
+	bgm_controller.setup()
+
 	battle_manager = BattleManager.new()
 	battle_manager.name = "BattleManager"
 	add_child(battle_manager)
-	battle_manager.setup(registry.config, registry.damage_matrix, formation_manager, battlefield.units_container)
+	battle_manager.setup(registry.config, registry.damage_matrix, party_setup, battlefield.units_container)
 	battle_manager.skill_selection_changed.connect(_on_skill_selection_changed)
-	battlefield.set_tracked_units_provider(battle_manager.get_all_combat_units)
 	CombatEvents.battle_state_changed.connect(_on_battle_state_changed)
 
 	var ui_layer := CanvasLayer.new()
@@ -55,41 +66,37 @@ func _ready() -> void:
 	battle_ui.setup(battle_manager, battlefield)
 	battle_ui.visible = false
 	battle_ui.retry_requested.connect(_on_retry_battle)
-	battle_ui.return_to_formation_requested.connect(_on_return_to_formation)
+	battle_ui.return_to_party_requested.connect(_on_return_to_party)
 	battle_ui.respawn_enemies_requested.connect(_on_respawn_enemies)
-	battle_ui.camera_debug_toggled.connect(_on_toggle_camera_debug)
+	battle_ui.bgm_seek_end_requested.connect(_on_bgm_seek_near_end)
 
 	pre_battle_ui = PreBattleUI.new()
 	pre_battle_ui.name = "PreBattleUI"
 	ui_layer.add_child(pre_battle_ui)
 	pre_battle_ui.stage_changed.connect(_on_stage_selected)
 	pre_battle_ui.start_battle_requested.connect(_on_start_battle)
-	pre_battle_ui.setup(registry.config, formation_manager, registry.wildflowers, registry.stages)
-
-	camera_debug_panel = CameraDebugPanel.new()
-	camera_debug_panel.name = "CameraDebugPanel"
-	ui_layer.add_child(camera_debug_panel)
-	camera_debug_panel.setup(battlefield)
+	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager)
 
 func _on_stage_selected(stage: StageData) -> void:
 	_current_stage = stage
-	formation_manager.clear_enemy()
-	for p in stage.enemy_placements:
-		var uid: String = p["unit_id"]
-		var slot: Vector2i = p["slot"]
+	party_setup.pvp_mode = false
+	party_setup.enemy_ai_profile = "UNIVERSAL"
+	party_setup.active_enemy_preset_id = ""
+	party_setup.active_enemy_preset_name = ""
+	var enemies: Array[UnitData] = []
+	for uid in stage.enemy_unit_ids:
 		if registry.enemies_by_id.has(uid):
-			formation_manager.place_enemy_combat(registry.enemies_by_id[uid], slot)
+			enemies.append(registry.clone_as_enemy(registry.enemies_by_id[uid]))
+	party_setup.set_enemies(enemies)
 
-	# Auto-populate suggested player party for quick testing
-	formation_manager.clear_player()
-	for uid in stage.default_player_ids:
-		if not registry.wildflowers_by_id.has(uid):
-			continue
-		var u: UnitData = registry.wildflowers_by_id[uid]
-		if u.unit_type == CombatEnums.UnitType.SUPPORT:
-			formation_manager.add_player_support(u)
-		elif stage.default_player_slots.has(uid):
-			formation_manager.place_player_combat(u, stage.default_player_slots[uid])
+	# Auto-populate suggested player party in ordered Slot 1 -> Slot 4 order
+	party_setup.clear_player()
+	for uid in stage.default_combat_ids:
+		if registry.wildflowers_by_id.has(uid):
+			party_setup.add_player_unit(registry.wildflowers_by_id[uid])
+	for uid in stage.default_support_ids:
+		if registry.wildflowers_by_id.has(uid):
+			party_setup.add_player_unit(registry.wildflowers_by_id[uid])
 
 	pre_battle_ui.refresh_view()
 
@@ -98,7 +105,6 @@ func _on_start_battle(stage: StageData, _game_mode: CombatEnums.GameMode) -> voi
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
 	pre_battle_ui.visible = false
-	battlefield.set_formation_grid_visible(true, true)
 	battle_ui.show_for_battle(stage)
 	battle_manager.start_battle(stage)
 
@@ -112,13 +118,16 @@ func _on_retry_battle() -> void:
 func _on_respawn_enemies() -> void:
 	battle_manager.respawn_enemies()
 
-func _on_return_to_formation() -> void:
+func _on_bgm_seek_near_end() -> void:
+	if bgm_controller != null:
+		bgm_controller.seek_near_end(5.0)
+
+func _on_return_to_party() -> void:
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
 	battle_manager.stop_to_pre_battle()
 	battle_ui.visible = false
 	pre_battle_ui.visible = true
-	battlefield.set_formation_grid_visible(true, true)
 	pre_battle_ui.refresh_view()
 
 func _on_skill_selection_changed(selected_index: int, _card: SkillCardManager.CardEntry) -> void:
@@ -129,10 +138,6 @@ func _on_skill_selection_changed(selected_index: int, _card: SkillCardManager.Ca
 func _on_battle_state_changed(new_state: CombatEnums.BattleState) -> void:
 	battlefield.set_battle_phase(new_state)
 
-func _on_toggle_camera_debug() -> void:
-	if camera_debug_panel != null:
-		camera_debug_panel.toggle_panel()
-
 func _process(_delta: float) -> void:
 	if battle_manager.battle_state != CombatEnums.BattleState.RUNNING:
 		return
@@ -140,10 +145,8 @@ func _process(_delta: float) -> void:
 	var card := battle_manager.get_selected_card()
 	if card != null:
 		var mouse_pos := get_viewport().get_mouse_position()
-		var ground := battlefield.raycast_ground(mouse_pos)
-		if ground["hit"]:
-			_last_cursor_world = ground["position"]
-		_last_hovered_unit = battlefield.raycast_unit(mouse_pos)
+		_last_cursor_world = battlefield.screen_to_world(mouse_pos)
+		_last_hovered_unit = battlefield.pick_unit_at_screen(mouse_pos, battle_manager.get_all_combat_units())
 		var validation := battle_manager.preview_selected_skill(_last_cursor_world, _last_hovered_unit)
 		targeting_visuals.update_preview(card.owner_unit, card.skill_data, validation)
 		if validation.get("valid", false):
@@ -169,8 +172,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				battle_manager.toggle_pause()
 			KEY_R:
 				battle_manager.respawn_enemies()
-			KEY_C:
-				_on_toggle_camera_debug()
 
 	if battle_manager.battle_state != CombatEnums.BattleState.RUNNING:
 		return
@@ -182,10 +183,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			var mouse_pos: Vector2 = event.position
-			var ground := battlefield.raycast_ground(mouse_pos)
-			if ground["hit"]:
-				_last_cursor_world = ground["position"]
-			_last_hovered_unit = battlefield.raycast_unit(mouse_pos)
+			_last_cursor_world = battlefield.screen_to_world(mouse_pos)
+			_last_hovered_unit = battlefield.pick_unit_at_screen(mouse_pos, battle_manager.get_all_combat_units())
 
 			if battle_manager.get_selected_card() != null:
 				var res := battle_manager.confirm_selected_skill(_last_cursor_world, _last_hovered_unit)
@@ -195,7 +194,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					battle_ui.set_aiming_status("Cannot cast: %s (Cost NOT spent)" % res.get("reason", "Invalid"), false)
 				get_viewport().set_input_as_handled()
 			elif _last_hovered_unit != null and _last_hovered_unit.faction == CombatEnums.Faction.ENEMY:
-				# Focus Target toggle on enemy click
 				if battle_manager.focus_target == _last_hovered_unit:
 					battle_manager.set_focus_target(null)
 				else:

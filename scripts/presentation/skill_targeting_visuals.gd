@@ -1,156 +1,128 @@
 class_name SkillTargetingVisuals
-extends Node3D
-## 3D Visual Indicators for all 5 EX Skill Targeting Types:
-## - Cast Range ring around caster
-## - Directional Cone AoE (Shepherd's Arc)
-## - Circular Ground AoE (Violet Mist)
-## - Single Target Reticle (Thorn Shot / Dewdrop Balm)
-## - Self Ring (Pink Warden)
+extends Node2D
+## Renders 2.5D Floor-Projected Skill Telegraph overlays (lying flat on the battlefield ground under feet):
+## - Cast Range ellipse
+## - Directional Cone wedge (Shepherd's Arc) projected onto the floor plane
+## - Circular Ground AoE ellipse (Violet Mist)
+## - Single Enemy / Single Ally floor marker + aiming line
+## - Self aura ellipse
+## Drawn at z_index = -2 (above arena floor, below character feet) for natural 2D RPG depth.
 
 var config: BattleConfig
 
-var _cast_range_mesh: MeshInstance3D
-var _area_mesh: MeshInstance3D
-var _reticle_mesh: MeshInstance3D
-
-var _range_mat: StandardMaterial3D
-var _area_mat: StandardMaterial3D
-var _reticle_mat: StandardMaterial3D
+var _active: bool = false
+var _caster_pos: Vector2 = Vector2.ZERO
+var _has_caster_pos: bool = false
+var _skill: SkillData = null
+var _validation: Dictionary = {}
 
 func setup(p_config: BattleConfig) -> void:
 	config = p_config
-	_range_mat = _make_mat(Color(0.97, 0.97, 0.96, 0.28))
-	_area_mat = _make_mat(Color(0.145, 0.588, 0.420, 0.42))
-	_reticle_mat = _make_mat(Color(0.145, 0.588, 0.420, 0.65))
-
-	_cast_range_mesh = MeshInstance3D.new()
-	_cast_range_mesh.material_override = _range_mat
-	_cast_range_mesh.visible = false
-	add_child(_cast_range_mesh)
-
-	_area_mesh = MeshInstance3D.new()
-	_area_mesh.material_override = _area_mat
-	_area_mesh.visible = false
-	add_child(_area_mesh)
-
-	_reticle_mesh = MeshInstance3D.new()
-	_reticle_mesh.material_override = _reticle_mat
-	_reticle_mesh.visible = false
-	add_child(_reticle_mesh)
+	z_index = -2
+	visible = false
 
 func hide_all() -> void:
-	if _cast_range_mesh: _cast_range_mesh.visible = false
-	if _area_mesh: _area_mesh.visible = false
-	if _reticle_mesh: _reticle_mesh.visible = false
+	_active = false
+	_skill = null
+	_validation = {}
+	visible = false
+	queue_redraw()
 
 func update_preview(caster: Node, skill: SkillData, validation: Dictionary) -> void:
-	if caster == null or skill == null or validation.is_empty():
+	if caster == null or skill == null:
 		hide_all()
 		return
+	_active = true
+	_skill = skill
+	_validation = validation
+	_has_caster_pos = (caster is Node2D)
+	_caster_pos = (caster as Node2D).global_position if _has_caster_pos else Vector2.ZERO
+	visible = true
+	queue_redraw()
 
-	var u_size: float = config.battle_unit_size
-	var valid: bool = validation.get("valid", false)
-	var base_color: Color = skill.accent_color if valid else Color("#E05A5A")
-	_area_mat.albedo_color = Color(base_color.r, base_color.g, base_color.b, 0.42)
-	_area_mat.emission = base_color
-	_reticle_mat.albedo_color = Color(base_color.r, base_color.g, base_color.b, 0.72)
-	_reticle_mat.emission = base_color
+func _draw() -> void:
+	if not _active or _skill == null or config == null:
+		return
 
-	var caster_pos: Vector3 = caster.global_position if caster is Node3D else Vector3.ZERO
-	caster_pos.y = 0.08
+	var valid: bool = _validation.get("valid", false)
+	var accent: Color = _skill.accent_color if valid else Color("#E05A5A")
+	var fill_col := Color(accent.r, accent.g, accent.b, 0.28)
+	var line_col := Color(accent.r, accent.g, accent.b, 0.92)
+	var u_px: float = config.battle_unit_pixels
+	var ys: float = maxf(0.15, config.ground_y_scale)
 
-	# Cast Range ring (for non-global, non-self, non-cone skills)
-	if not skill.is_global_range and skill.cast_range > 0.0 and skill.targeting_type in [
-		CombatEnums.TargetingType.SINGLE_ENEMY,
-		CombatEnums.TargetingType.SINGLE_ALLY,
-		CombatEnums.TargetingType.CIRCULAR_GROUND,
-	]:
-		var r_world: float = skill.cast_range * u_size
-		_cast_range_mesh.mesh = _build_ring_mesh(maxf(0.2, r_world - 0.14), r_world, 48)
-		_cast_range_mesh.global_position = caster_pos
-		_cast_range_mesh.visible = true
-	else:
-		_cast_range_mesh.visible = false
+	# 1) Cast Range Floor Ellipse (for ranged non-global skills)
+	if _has_caster_pos and not _skill.is_global_range and _skill.cast_range > 0.0:
+		var range_r: float = _skill.cast_range * u_px
+		_draw_floor_ellipse_outline(_caster_pos, range_r, range_r * ys, Color(0.95, 0.95, 1.0, 0.34), 2.2)
 
-	_area_mesh.visible = false
-	_reticle_mesh.visible = false
+	var resolved_pos: Vector2 = _validation.get("resolved_pos", Vector2.ZERO)
 
-	match skill.targeting_type:
+	# 2) Floor-Projected Skill Telegraph
+	match _skill.targeting_type:
 		CombatEnums.TargetingType.DIRECTIONAL_CONE:
-			var reach_world: float = skill.skill_reach * u_size
-			var dir: Vector3 = validation.get("direction", Vector3.RIGHT)
-			_area_mesh.mesh = _build_cone_mesh(reach_world, skill.effect_angle_deg, 24)
-			_area_mesh.global_position = caster_pos + Vector3(0.0, 0.02, 0.0)
-			_area_mesh.rotation = Vector3(0.0, atan2(dir.x, dir.z), 0.0)
-			_area_mesh.visible = true
+			if _has_caster_pos:
+				var reach_px: float = _skill.skill_reach * u_px
+				var dir: Vector2 = _validation.get("direction", Vector2.RIGHT)
+				var base_angle: float = dir.angle()
+				var half_angle: float = deg_to_rad(_skill.effect_angle_deg * 0.5)
+				var segs := 28
+				var pts := PackedVector2Array([_caster_pos])
+				var outer_arc := PackedVector2Array()
+				var inner_arc := PackedVector2Array()
+				for i in range(segs + 1):
+					var a: float = base_angle - half_angle + (half_angle * 2.0 * float(i) / float(segs))
+					var p := _caster_pos + Vector2(cos(a) * reach_px, sin(a) * reach_px * ys)
+					pts.append(p)
+					outer_arc.append(p)
+					inner_arc.append(_caster_pos + Vector2(cos(a) * (reach_px * 0.78), sin(a) * (reach_px * 0.78) * ys))
+				draw_colored_polygon(pts, fill_col)
+				# Crisp wedge edges + bright glowing mint-emerald outer slash rim
+				pts.append(_caster_pos)
+				draw_polyline(pts, Color(line_col.r, line_col.g, line_col.b, 0.72), 2.8, true)
+				draw_polyline(inner_arc, Color(1.0, 1.0, 1.0, 0.28), 2.0, true)
+				draw_polyline(outer_arc, line_col.lightened(0.35), 5.0, true)
+				# Aiming reticle on the floor (matching reference video Shepherd's Arc crosshair)
+				var mid_pt := _caster_pos + Vector2(cos(base_angle) * (reach_px * 0.72), sin(base_angle) * (reach_px * 0.72) * ys)
+				draw_dashed_line(_caster_pos, mid_pt, Color(1.0, 1.0, 1.0, 0.45), 2.0, 8.0)
+				_draw_floor_ellipse_outline(mid_pt, 28.0, 28.0 * ys, line_col.lightened(0.45), 2.8)
+				_draw_floor_ellipse_outline(mid_pt, 16.0, 16.0 * ys, Color(1.0, 1.0, 1.0, 0.75), 2.0)
 
 		CombatEnums.TargetingType.CIRCULAR_GROUND:
-			var rad_world: float = skill.effect_radius * u_size
-			var pos: Vector3 = validation.get("resolved_pos", caster_pos)
-			_area_mesh.mesh = _build_disc_mesh(rad_world, 36)
-			_area_mesh.global_position = Vector3(pos.x, 0.10, pos.z)
-			_area_mesh.rotation = Vector3.ZERO
-			_area_mesh.visible = true
+			var rad_px: float = _skill.effect_radius * u_px
+			_draw_floor_ellipse_filled(resolved_pos, rad_px, rad_px * ys, fill_col)
+			_draw_floor_ellipse_outline(resolved_pos, rad_px, rad_px * ys, line_col.lightened(0.25), 3.6)
+			_draw_floor_ellipse_outline(resolved_pos, rad_px * 0.84, rad_px * 0.84 * ys, Color(1.0, 1.0, 1.0, 0.35), 1.8)
+			_draw_floor_ellipse_outline(resolved_pos, rad_px * 0.45, rad_px * 0.45 * ys, Color(line_col.r, line_col.g, line_col.b, 0.55), 2.0)
+			# Arcane magic circle radial spokes
+			for k in range(6):
+				var ra := float(k) / 6.0 * TAU
+				var p1 := resolved_pos + Vector2(cos(ra) * rad_px * 0.45, sin(ra) * rad_px * 0.45 * ys)
+				var p2 := resolved_pos + Vector2(cos(ra) * rad_px * 0.84, sin(ra) * rad_px * 0.84 * ys)
+				draw_line(p1, p2, Color(line_col.r, line_col.g, line_col.b, 0.45), 1.8)
 
 		CombatEnums.TargetingType.SINGLE_ENEMY, CombatEnums.TargetingType.SINGLE_ALLY:
-			var pos: Vector3 = validation.get("resolved_pos", caster_pos)
-			_reticle_mesh.mesh = _build_ring_mesh(0.65, 0.95, 28)
-			_reticle_mesh.global_position = Vector3(pos.x, 0.12, pos.z)
-			_reticle_mesh.visible = true
+			if _has_caster_pos and _skill.targeting_type == CombatEnums.TargetingType.SINGLE_ENEMY:
+				draw_dashed_line(_caster_pos, resolved_pos, line_col, 2.6, 10.0)
+			_draw_floor_ellipse_filled(resolved_pos, 42.0, 42.0 * ys, fill_col)
+			_draw_floor_ellipse_outline(resolved_pos, 42.0, 42.0 * ys, line_col, 3.2)
+			_draw_floor_ellipse_outline(resolved_pos, 52.0, 52.0 * ys, Color(line_col.r, line_col.g, line_col.b, 0.55), 1.8)
 
 		CombatEnums.TargetingType.SELF:
-			_reticle_mesh.mesh = _build_ring_mesh(0.8, 1.25, 32)
-			_reticle_mesh.global_position = caster_pos + Vector3(0.0, 0.04, 0.0)
-			_reticle_mesh.visible = true
+			if _has_caster_pos:
+				_draw_floor_ellipse_filled(_caster_pos, 56.0, 56.0 * ys, fill_col)
+				_draw_floor_ellipse_outline(_caster_pos, 56.0, 56.0 * ys, line_col, 3.4)
 
-func _make_mat(col: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.emission_enabled = true
-	m.emission = Color(col.r, col.g, col.b, 1.0)
-	m.emission_energy_multiplier = 0.85
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	return m
+func _draw_floor_ellipse_filled(center: Vector2, rx: float, ry: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in range(44):
+		var a := float(i) / 44.0 * TAU
+		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
+	draw_colored_polygon(pts, col)
 
-func _build_ring_mesh(inner_r: float, outer_r: float, segments: int) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(segments):
-		var a0 := TAU * float(i) / float(segments)
-		var a1 := TAU * float(i + 1) / float(segments)
-		var p0 := Vector3(sin(a0) * inner_r, 0.0, cos(a0) * inner_r)
-		var p1 := Vector3(sin(a0) * outer_r, 0.0, cos(a0) * outer_r)
-		var p2 := Vector3(sin(a1) * outer_r, 0.0, cos(a1) * outer_r)
-		var p3 := Vector3(sin(a1) * inner_r, 0.0, cos(a1) * inner_r)
-		st.add_vertex(p0); st.add_vertex(p1); st.add_vertex(p2)
-		st.add_vertex(p0); st.add_vertex(p2); st.add_vertex(p3)
-	return st.commit()
-
-func _build_disc_mesh(radius: float, segments: int) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var center := Vector3.ZERO
-	for i in range(segments):
-		var a0 := TAU * float(i) / float(segments)
-		var a1 := TAU * float(i + 1) / float(segments)
-		st.add_vertex(center)
-		st.add_vertex(Vector3(sin(a0) * radius, 0.0, cos(a0) * radius))
-		st.add_vertex(Vector3(sin(a1) * radius, 0.0, cos(a1) * radius))
-	return st.commit()
-
-func _build_cone_mesh(reach: float, angle_deg: float, segments: int) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var half_rad := deg_to_rad(angle_deg * 0.5)
-	var origin := Vector3.ZERO
-	for i in range(segments):
-		var t0 := float(i) / float(segments)
-		var t1 := float(i + 1) / float(segments)
-		var a0 := lerpf(-half_rad, half_rad, t0)
-		var a1 := lerpf(-half_rad, half_rad, t1)
-		st.add_vertex(origin)
-		st.add_vertex(Vector3(sin(a0) * reach, 0.0, cos(a0) * reach))
-		st.add_vertex(Vector3(sin(a1) * reach, 0.0, cos(a1) * reach))
-	return st.commit()
+func _draw_floor_ellipse_outline(center: Vector2, rx: float, ry: float, col: Color, width: float) -> void:
+	var pts := PackedVector2Array()
+	for i in range(45):
+		var a := float(i) / 44.0 * TAU
+		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
+	draw_polyline(pts, col, width, true)

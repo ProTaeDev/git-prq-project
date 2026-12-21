@@ -1,13 +1,21 @@
 class_name BattleConfig
 extends Resource
-## Global configurable combat parameters (all Balance Candidates live here).
+## Global configurable combat parameters for PRQ 2D Tactical Semi-Auto RPG.
 
-@export_group("Battlefield & Formation")
-@export var battle_unit_size: float = 3.6 ## 1 Battle Unit in 3D meters (formation slot center spacing)
-@export var formation_gap_units: float = 6.0 ## Wide central gap between Player Front and Enemy Front (~21.6m)
+@export_group("2D Battlefield & Party")
+@export var battle_unit_pixels: float = 95.0 ## 1 Battle Unit in 2D world pixels (horizontal X)
+@export var ground_y_scale: float = 0.46 ## 2.5D floor perspective ratio (Y / X) for ground cones, AoE, and rings
 @export var max_combat_units: int = 4
 @export var max_support_units: int = 2
-@export var unit_collision_radius: float = 0.72
+@export var unit_collision_radius: float = 38.0 ## In 2D pixels (sized for +50% hero chibi scale)
+@export var slot_advance_stagger_sec: float = 0.14 ## Slot 1 leads march, Slot 2..4 follow cleanly
+@export var range_stop_hysteresis: float = 0.08 ## Prevents movement jitter at attack range edge
+
+@export_group("2D Battlefield Bounds (World Pixels)")
+@export var arena_min_x: float = -540.0
+@export var arena_max_x: float = 540.0
+@export var arena_min_y: float = 260.0
+@export var arena_max_y: float = 540.0
 
 @export_group("Battle Timer & Speed")
 @export var default_battle_duration: float = 120.0
@@ -15,18 +23,17 @@ extends Resource
 
 @export_group("Short EX Skill Scene (M03D)")
 @export var enable_ex_skill_scene: bool = true
-@export var ex_skill_scene_duration: float = 0.80 ## Duration in seconds (scales with Battle Speed)
+@export var ex_skill_scene_duration: float = 0.80
 
 @export_group("Shared Cost & Skill Cards")
 @export var max_cost: float = 10.0
 @export var initial_cost: float = 5.0
-@export var cost_regen_per_second: float = 1.0 / 3.0 ## Default: 1 cost per 3 seconds
+@export var cost_regen_per_second: float = 1.0 / 3.0 ## Legacy fallback
+@export var cost_regen_per_combat_unit: float = 0.14 ## Per ALIVE on-field Combat Unit (4 units = 0.56/s; off-field Support excluded)
 @export var card_hand_size: int = 3
 
-@export_group("Targeting & AI")
+@export_group("Targeting")
 @export var enable_focus_target: bool = true
-@export var protect_retarget_cooldown: float = 1.5 ## Prevents tank oscillation
-@export var protect_intercept_distance: float = 1.15 ## Battle Units in front of threatened ally
 
 @export_group("Brand Colors")
 @export var color_violet: Color = Color("#7953B5")
