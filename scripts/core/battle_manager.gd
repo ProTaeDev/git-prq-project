@@ -30,6 +30,7 @@ var player_combat_units: Array[CombatUnit] = []
 var enemy_combat_units: Array[CombatUnit] = []
 var player_support_units: Array[SupportUnit] = []
 var enemy_support_units: Array[SupportUnit] = []
+var active_supply_drops: Array[SupplyDropObject] = []
 
 var focus_target: CombatUnit = null
 var selected_card_index: int = -1
@@ -368,6 +369,7 @@ func _clear_units() -> void:
 	for s in enemy_support_units:
 		if is_instance_valid(s):
 			s.queue_free()
+	clear_supply_drops()
 	player_combat_units.clear()
 	enemy_combat_units.clear()
 	player_support_units.clear()
@@ -441,6 +443,52 @@ func _step_boss_slowmo(real_delta: float) -> void:
 		_boss_slowmo_current_scale = lerpf(_boss_slowmo_target_scale, 1.0, t * t * (3.0 - 2.0 * t))
 	if _boss_slowmo_elapsed >= _boss_slowmo_duration:
 		stop_boss_slowmo()
+
+func spawn_supply_drop(caster: Node, world_pos: Vector2, skill: SkillData) -> SupplyDropObject:
+	if units_container == null or caster == null or skill == null:
+		return null
+	var drop := SupplyDropObject.new()
+	drop.name = "SupplyDrop_%d" % active_supply_drops.size()
+	units_container.add_child(drop)
+	var clamped_pos := Vector2(
+		clampf(world_pos.x, config.arena_min_x + 28.0, config.arena_max_x - 28.0),
+		clampf(world_pos.y, config.arena_min_y + 18.0, config.arena_max_y - 18.0)
+	)
+	drop.initialize(
+		caster.faction,
+		caster,
+		clamped_pos,
+		skill.supply_heal_amount,
+		skill.supply_duration,
+		skill.supply_pickup_radius,
+		skill.supply_require_missing_hp
+	)
+	active_supply_drops.append(drop)
+	CombatEvents.supply_drop_spawned.emit(drop, caster, clamped_pos)
+	return drop
+
+func clear_supply_drops() -> void:
+	for sd in active_supply_drops:
+		if is_instance_valid(sd):
+			sd.queue_free()
+	active_supply_drops.clear()
+
+func get_assigned_supply_drop(unit: Node2D) -> Node2D:
+	for sd in active_supply_drops:
+		if is_instance_valid(sd) and sd.is_active() and sd.assigned_unit == unit:
+			return sd
+	return null
+
+func _step_supply_drops(battle_delta: float) -> void:
+	for i in range(active_supply_drops.size() - 1, -1, -1):
+		var sd: SupplyDropObject = active_supply_drops[i]
+		if not is_instance_valid(sd) or not sd.is_active():
+			active_supply_drops.remove_at(i)
+			continue
+		var allies: Array = player_combat_units if sd.faction == CombatEnums.Faction.PLAYER else enemy_combat_units
+		sd.step_supply(battle_delta, allies)
+		if not is_instance_valid(sd) or not sd.is_active():
+			active_supply_drops.remove_at(i)
 
 func is_in_skill_scene() -> bool:
 	return not _active_skill_scene.is_empty()
@@ -518,6 +566,7 @@ func _process(delta: float) -> void:
 		enemy_cost_manager.step(b_delta)
 		competitive_ai.step(b_delta)
 	skill_engine.step(b_delta)
+	_step_supply_drops(b_delta)
 
 	var all_combat := get_all_combat_units()
 	if not traveling:
@@ -583,6 +632,7 @@ func _check_victory_or_defeat(b_delta: float = 0.0) -> void:
 func _end_battle(victory: bool, reason: String) -> void:
 	battle_timer.stop()
 	stop_boss_slowmo()
+	clear_supply_drops()
 	if stats_tracker != null:
 		stats_tracker.stop_recording()
 	skill_engine.reset()

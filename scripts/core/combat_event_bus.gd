@@ -45,3 +45,8 @@ signal boss_skill_cancelled(boss: Node, skill: BossSkillData, interrupted: bool)
 # T03-07 Boss Defeat Slow Motion Events
 signal boss_defeat_slowmo_started(boss: Node, duration_sec: float, time_scale: float)
 signal boss_defeat_slowmo_ended()
+
+# T03-05 Interactive Supply Drop Events (MK10)
+signal supply_drop_spawned(supply: Node, caster: Node, world_pos: Vector2)
+signal supply_drop_picked_up(supply: Node, picker: Node, heal_amount: float)
+signal supply_drop_expired(supply: Node)

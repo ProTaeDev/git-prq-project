@@ -247,6 +247,85 @@ func _build_wildflowers() -> void:
 	nadeshiko.ex_skill = nadeshiko_ex
 	_register_wildflower(nadeshiko)
 
+	# 6. [PROTOTYPE T03-05] MK09 — Guardian (Combat, FRONT, EX: AoE Provoke)
+	var mk09_ex := SkillData.new()
+	mk09_ex.skill_id = "ex_mk09_provoke"
+	mk09_ex.display_name = "Provoke"
+	mk09_ex.description = "[PROTOTYPE] AoE Taunt: Forces all enemies within radius (3.8) to target MK09 for 6.0s (no max target cap)."
+	mk09_ex.cost = 3.0
+	mk09_ex.targeting_type = CombatEnums.TargetingType.SELF
+	mk09_ex.effect_radius = 3.8
+	mk09_ex.provoke_radius = 3.8
+	mk09_ex.provoke_duration = 6.0
+	mk09_ex.provoke_affects_boss = true
+	mk09_ex.preparation_time = 0.40
+	mk09_ex.recovery_time = 0.28
+	mk09_ex.accent_color = Color("#3AAED8")
+
+	var mk09 := UnitData.new()
+	mk09.unit_id = "mk09"
+	mk09.display_name = "MK09 [PROTO]"
+	mk09.japanese_name = "MK09"
+	mk09.personality_tag = "Prototype Tank"
+	mk09.faction = CombatEnums.Faction.PLAYER
+	mk09.unit_type = CombatEnums.UnitType.COMBAT
+	mk09.unit_class = CombatEnums.UnitClass.GUARDIAN
+	mk09.combat_position = CombatEnums.CombatPosition.FRONT
+	mk09.rarity = CombatEnums.Rarity.SR
+	mk09.is_initial_party = false
+	mk09.primary_color = Color("#3AAED8")
+	mk09.secondary_color = Color("#D6F4FF")
+	mk09.attack_type = CombatEnums.AttackType.STRIKE
+	mk09.defense_type = CombatEnums.DefenseType.HEAVY
+	mk09.max_hp = 2350.0
+	mk09.atk = 95.0
+	mk09.attack_speed = 0.80
+	mk09.move_speed = 1.80
+	mk09.attack_range = 1.15
+	mk09.is_ranged_projectile = false
+	mk09.visual_scale = 1.08
+	mk09.ex_skill = mk09_ex
+	_register_wildflower(mk09)
+
+	# 7. [PROTOTYPE T03-05] MK10 — Priest (Off-field Support, EX: Interactive Supply Drop)
+	var mk10_ex := SkillData.new()
+	mk10_ex.skill_id = "ex_mk10_supply_drop"
+	mk10_ex.display_name = "Supply Drop"
+	mk10_ex.description = "[PROTOTYPE] Drops an interactive Supply Crate on the battlefield. An ally moves to pick it up for +420 HP, then resumes combat."
+	mk10_ex.cost = 2.0
+	mk10_ex.targeting_type = CombatEnums.TargetingType.CIRCULAR_GROUND
+	mk10_ex.is_global_range = true
+	mk10_ex.cast_range = 99.0
+	mk10_ex.effect_radius = 1.1
+	mk10_ex.spawns_supply_drop = true
+	mk10_ex.supply_heal_amount = 420.0
+	mk10_ex.supply_duration = 14.0
+	mk10_ex.supply_pickup_radius = 54.0
+	mk10_ex.supply_require_missing_hp = false
+	mk10_ex.preparation_time = 0.45
+	mk10_ex.recovery_time = 0.25
+	mk10_ex.accent_color = Color("#F4B942")
+
+	var mk10 := UnitData.new()
+	mk10.unit_id = "mk10"
+	mk10.display_name = "MK10 [PROTO]"
+	mk10.japanese_name = "MK10"
+	mk10.personality_tag = "Prototype Medic"
+	mk10.faction = CombatEnums.Faction.PLAYER
+	mk10.unit_type = CombatEnums.UnitType.SUPPORT
+	mk10.unit_class = CombatEnums.UnitClass.PRIEST
+	mk10.combat_position = CombatEnums.CombatPosition.BACK
+	mk10.rarity = CombatEnums.Rarity.SR
+	mk10.is_initial_party = false
+	mk10.primary_color = Color("#F4B942")
+	mk10.secondary_color = Color("#FFF4D4")
+	mk10.attack_type = CombatEnums.AttackType.NONE
+	mk10.defense_type = CombatEnums.DefenseType.LIGHT
+	mk10.max_hp = 1000.0
+	mk10.atk = 145.0
+	mk10.ex_skill = mk10_ex
+	_register_wildflower(mk10)
+
 func _register_wildflower(u: UnitData) -> void:
 	u.base_character_id = u.unit_id
 	u.is_custom_config = false

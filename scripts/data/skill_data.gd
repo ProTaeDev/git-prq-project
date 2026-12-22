@@ -29,6 +29,16 @@ extends Resource
 @export var status_effects: Array[StatusEffectData] = []
 @export var projectile_speed: float = 0.0 ## > 0 spawns a skill projectile before impact
 
+@export_group("Prototype Mechanics (T03-05 MK09 Provoke & MK10 Supply Drop)")
+@export var provoke_radius: float = 0.0 ## > 0 provokes ALL enemies in radius around caster (NO max target cap!)
+@export var provoke_duration: float = 6.0
+@export var provoke_affects_boss: bool = true
+@export var spawns_supply_drop: bool = false
+@export var supply_heal_amount: float = 420.0
+@export var supply_duration: float = 14.0
+@export var supply_pickup_radius: float = 54.0
+@export var supply_require_missing_hp: bool = false
+
 @export_group("Skill Execution Timing (Decoupled from Animation)")
 @export var preparation_time: float = 0.50 ## Casting / windup time in Battle Seconds before execution
 @export var impact_delay: float = 0.0      ## Optional delay after execution before non-projectile effect lands

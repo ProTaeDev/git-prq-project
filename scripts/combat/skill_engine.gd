@@ -190,6 +190,31 @@ func _apply_skill_payload(caster: Node, skill: SkillData, target_unit: Node, tar
 	var atk_type: CombatEnums.AttackType = skill.attack_type if skill.attack_type != CombatEnums.AttackType.NONE else caster.unit_data.attack_type
 	var affected_units := _resolve_impact_targets(caster, skill, target_unit, target_pos, direction)
 
+	# T03-05 MK09: AoE Provoke — overrides target of ALL alive opponents inside radius (NO Max Targets cap!)
+	if skill.provoke_radius > 0.0 and caster is Node2D and battle_manager != null:
+		var caster_pos: Vector2 = (caster as Node2D).global_position
+		var p_rad_px: float = skill.provoke_radius * config.battle_unit_pixels
+		var prov_eff := StatusEffectData.new()
+		prov_eff.effect_id = "%s_provoke" % skill.skill_id
+		prov_eff.display_name = "Provoked"
+		prov_eff.effect_type = CombatEnums.StatusEffectType.PROVOKE
+		prov_eff.duration = maxf(0.5, skill.provoke_duration)
+		prov_eff.magnitude = 1.0
+		prov_eff.stack_policy = CombatEnums.StackPolicy.REFRESH_DURATION
+		for u in battle_manager.get_all_combat_units():
+			if u == null or not is_instance_valid(u) or not u.is_alive() or u.faction == caster.faction:
+				continue
+			if not skill.provoke_affects_boss and u.unit_data != null and u.unit_data.enemy_tier == CombatEnums.EnemyTier.BOSS:
+				continue
+			if TargetingSystem.ground_dist(caster_pos, (u as Node2D).global_position, config) <= p_rad_px + config.unit_collision_radius:
+				u.status_manager.apply_effect(prov_eff, caster)
+				if "ai" in u and u.ai != null:
+					u.ai.current_target = caster as Node2D
+
+	# T03-05 MK10: Spawn Interactive Ground Supply Drop on Battlefield
+	if skill.spawns_supply_drop and battle_manager != null and battle_manager.has_method("spawn_supply_drop"):
+		battle_manager.spawn_supply_drop(caster, target_pos, skill)
+
 	if skill.shield_max_hp_ratio > 0.0:
 		var targets: Array = affected_units if not affected_units.is_empty() else ([target_unit] if target_unit != null else [caster])
 		for t in targets:

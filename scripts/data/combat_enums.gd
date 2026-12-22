@@ -165,6 +165,7 @@ enum StatusEffectType {
 	SLOW,
 	ATK_UP,
 	DAMAGE_REDUCTION,
+	PROVOKE,
 }
 
 enum StackPolicy {

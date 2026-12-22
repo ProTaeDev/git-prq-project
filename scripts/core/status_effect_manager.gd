@@ -46,7 +46,7 @@ func apply_effect(effect_data: StatusEffectData, source: Node) -> void:
 	else:
 		active_effects.append(ActiveStatus.new(effect_data, source))
 
-	if effect_data.effect_type == CombatEnums.StatusEffectType.SLOW:
+	if effect_data.effect_type == CombatEnums.StatusEffectType.SLOW or effect_data.effect_type == CombatEnums.StatusEffectType.PROVOKE:
 		CombatEvents.debuff_applied.emit(source, owner_unit, effect_data)
 	else:
 		CombatEvents.buff_applied.emit(source, owner_unit, effect_data)
@@ -95,3 +95,12 @@ func has_effect(effect_type: CombatEnums.StatusEffectType) -> bool:
 		if eff.data.effect_type == effect_type:
 			return true
 	return false
+
+## Returns the alive Provoker (Node2D) if this unit is currently Provoked (T03-05 MK09), else null.
+func get_active_provoker() -> Node2D:
+	for i in range(active_effects.size() - 1, -1, -1):
+		var eff: ActiveStatus = active_effects[i]
+		if eff.data.effect_type == CombatEnums.StatusEffectType.PROVOKE:
+			if eff.source_unit != null and is_instance_valid(eff.source_unit) and eff.source_unit is Node2D and eff.source_unit.is_alive():
+				return eff.source_unit as Node2D
+	return null

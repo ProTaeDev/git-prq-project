@@ -44,6 +44,12 @@ static func get_allies(unit: Node, all_units: Array, include_self: bool = true) 
 ## - Respects player Focus Target if enabled and valid
 ## - Otherwise selects nearest alive opponent (same rule for every class!)
 static func find_universal_target(unit: Node2D, all_units: Array, focus_target: Node2D, config: BattleConfig) -> Node2D:
+	# T03-05 MK09 Provoke Override: while provoked, unit MUST target the alive Provoker!
+	if "status_manager" in unit and unit.status_manager != null:
+		var provoker: Node2D = unit.status_manager.get_active_provoker()
+		if provoker != null and is_instance_valid(provoker) and provoker.is_alive() and provoker.faction != unit.faction:
+			return provoker
+
 	var opponents := get_opponents(unit, all_units)
 	if opponents.is_empty():
 		return null
@@ -100,7 +106,17 @@ static func validate_skill_target(
 				result["valid"] = true
 				result["resolved_unit"] = caster
 				result["resolved_pos"] = caster_pos
-				result["affected_units"] = [caster]
+				if skill.provoke_radius > 0.0:
+					var p_rad: float = skill.provoke_radius * u_px
+					var prov_targets: Array = []
+					for u in all_combat_units:
+						if u == null or not is_instance_valid(u) or not u.is_alive() or u.faction == caster.faction:
+							continue
+						if ground_dist(caster_pos, (u as Node2D).global_position, config) <= p_rad + config.unit_collision_radius:
+							prov_targets.append(u)
+					result["affected_units"] = prov_targets
+				else:
+					result["affected_units"] = [caster]
 			else:
 				result["reason"] = "Caster defeated"
 
@@ -194,6 +210,15 @@ static func validate_skill_target(
 			result["affected_units"] = [chosen]
 
 		CombatEnums.TargetingType.CIRCULAR_GROUND:
+			if skill.spawns_supply_drop:
+				var clamped_pos := Vector2(
+					clampf(cursor_world_pos.x, config.arena_min_x + 28.0, config.arena_max_x - 28.0),
+					clampf(cursor_world_pos.y, config.arena_min_y + 18.0, config.arena_max_y - 18.0)
+				)
+				result["valid"] = true
+				result["affected_units"] = []
+				result["resolved_pos"] = clamped_pos
+				return result
 			var dist_from_caster: float = ground_dist(caster_pos, cursor_world_pos, config)
 			if not skill.is_global_range and dist_from_caster > cast_range_px:
 				result["reason"] = "Out of cast range"

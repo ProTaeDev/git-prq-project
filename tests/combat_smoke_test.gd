@@ -38,9 +38,10 @@ func _run_tests() -> void:
 	_assert(bf.camera is Camera2D, "Wide 2D Camera2D active (no 3D Orbit Camera)")
 
 	# --- Roster & Combat Position Checks ---
-	_assert(reg.wildflowers.size() == 5, "Wildflowers roster has 5 characters")
+	_assert(reg.wildflowers.size() >= 7 and reg.wildflowers_by_id.has("mk09") and reg.wildflowers_by_id.has("mk10"), "Roster has 5 Wildflowers + 2 Prototype Characters (MK09, MK10)")
 	var all_ex_voices_ok := true
-	for wf in reg.wildflowers:
+	for wf_id in ["nazuna", "kanna", "hitomi", "sumire", "nadeshiko"]:
+		var wf: UnitData = reg.wildflowers_by_id[wf_id]
 		if wf.ex_voice_path.is_empty() or not ResourceLoader.exists(wf.ex_voice_path):
 			all_ex_voices_ok = false
 	_assert(all_ex_voices_ok, "All 5 Wildflowers have valid EX Skill voice files configured")
@@ -1304,6 +1305,86 @@ func _run_tests() -> void:
 	_assert(bm.is_boss_slowmo_active(), "T03-07: Slow Motion active before mid-slowmo Exit")
 	main._on_return_to_party()
 	_assert(not bm.is_boss_slowmo_active() and is_equal_approx(bm.get_boss_slowmo_scale(), 1.0), "T03-07: Returning to Party mid-Slow-Motion guaranteed immediate 1.0x speed restore")
+
+	# --- T03-05: Prototype Characters MK09 (AoE Provoke) & MK10 (Off-field Support Supply Drop) ---
+	var mk09_d: UnitData = reg.wildflowers_by_id["mk09"]
+	var mk10_d: UnitData = reg.wildflowers_by_id["mk10"]
+	_assert(mk09_d.unit_class == CombatEnums.UnitClass.GUARDIAN and mk09_d.unit_type == CombatEnums.UnitType.COMBAT and mk09_d.ex_skill.provoke_radius > 0.0, "T03-05: MK09 registered as Prototype Guardian (Combat) with AoE Provoke EX Skill")
+	_assert(mk10_d.unit_class == CombatEnums.UnitClass.PRIEST and mk10_d.unit_type == CombatEnums.UnitType.SUPPORT and mk10_d.ex_skill.spawns_supply_drop, "T03-05: MK10 registered as Prototype Priest (Off-field Support) with Supply Drop EX Skill")
+
+	ps.clear_player()
+	ps.add_player_unit(mk09_d)
+	ps.add_player_unit(orig_naz)
+	ps.add_player_unit(mk10_d)
+	ps.clear_enemies()
+	ps.pvp_mode = false
+	ps.enemy_ai_profile = "UNIVERSAL"
+	for _e5 in range(5):
+		ps.add_enemy_entry(reg.clone_as_enemy(reg.enemies_by_id["green_slime"]), PartySetupManager.SpawnLane.MID)
+	bm.config.enable_ex_skill_scene = false
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+
+	var u_mk09: CombatUnit = bm.player_combat_units[0]
+	var u_naz_t5: CombatUnit = bm.player_combat_units[1]
+	var s_mk10: SupportUnit = bm.player_support_units[0]
+	# Position Nazuna CLOSER to all 5 Slimes than MK09, so without Provoke enemies target Nazuna!
+	u_mk09.global_position = Vector2(-140.0, 380.0)
+	u_naz_t5.global_position = Vector2(20.0, 380.0)
+	for ei in range(bm.enemy_combat_units.size()):
+		bm.enemy_combat_units[ei].global_position = Vector2(100.0 + float(ei) * 14.0, 350.0 + float(ei) * 12.0)
+		bm.enemy_combat_units[ei].max_hp = 5000.0
+		bm.enemy_combat_units[ei].current_hp = 5000.0
+		bm.enemy_combat_units[ei].clear_pending_targets()
+
+	for _pre_p in range(14):
+		bm._process(0.05)
+	_assert(bm.enemy_combat_units[0].get_current_target() == u_naz_t5, "T03-05: Before Provoke, enemies target nearest unit (Nazuna)")
+
+	# Cast MK09 Provoke -> ALL 5 enemies inside radius switch target to MK09 (NO Max Targets cap)!
+	u_mk09.global_position = Vector2(-60.0, 380.0)
+	var prov_val := TargetingSystem.validate_skill_target(u_mk09, mk09_d.ex_skill, u_mk09.global_position, u_mk09, bm.get_all_combat_units(), bm.config)
+	_assert(bool(prov_val["valid"]) and (prov_val["affected_units"] as Array).size() == 5, "T03-05: MK09 Provoke preview highlights ALL 5 enemies in AoE radius")
+	bm.skill_engine.execute_ex_skill(u_mk09, mk09_d.ex_skill, prov_val)
+	for _tp in range(18):
+		bm._process(0.05)
+	var all_provoked_mk09 := true
+	for eu in bm.enemy_combat_units:
+		if eu.status_manager.get_active_provoker() != u_mk09 or eu.get_current_target() != u_mk09:
+			all_provoked_mk09 = false
+	_assert(all_provoked_mk09, "T03-05: MK09 AoE Provoke forced ALL 5 enemies to target MK09")
+
+	# Expire Provoke (>6.0s) -> Enemies return cleanly to normal Universal AI targeting!
+	for _texp in range(135):
+		bm._process(0.05)
+		u_mk09.current_hp = u_mk09.max_hp
+		u_naz_t5.current_hp = u_naz_t5.max_hp
+	# Now place Nazuna right next to Enemy 0 and MK09 far away, let retarget timer refresh -> targets Nazuna!
+	u_mk09.global_position = Vector2(-420.0, 380.0)
+	u_naz_t5.global_position = bm.enemy_combat_units[0].global_position + Vector2(-45.0, 0.0)
+	for _ret in range(20):
+		bm._process(0.05)
+	_assert(bm.enemy_combat_units[0].status_manager.get_active_provoker() == null and bm.enemy_combat_units[0].get_current_target() == u_naz_t5, "T03-05: After Provoke expired, enemies returned to normal Universal AI targeting (Nazuna)")
+
+	# Cast MK10 Supply Drop on battlefield -> Injured Nazuna moves to Supply Crate, heals HP, Crate disappears, Nazuna resumes combat!
+	u_naz_t5.current_hp = u_naz_t5.max_hp * 0.45
+	var naz_hp_before_supply: float = u_naz_t5.current_hp
+	var drop_pos := Vector2(-60.0, 420.0)
+	var sup_val := TargetingSystem.validate_skill_target(s_mk10, mk10_d.ex_skill, drop_pos, null, bm.get_all_combat_units(), bm.config)
+	_assert(bool(sup_val["valid"]), "T03-05: MK10 Off-field Support Supply Drop accepts battlefield ground position")
+	bm.skill_engine.execute_ex_skill(s_mk10, mk10_d.ex_skill, sup_val)
+	for _ts1 in range(12):
+		bm._process(0.05)
+	_assert(bm.active_supply_drops.size() == 1, "T03-05: MK10 Supply Drop spawned interactive Supply Object on battlefield")
+	for _ts2 in range(60):
+		bm._process(0.05)
+		if bm.active_supply_drops.is_empty():
+			break
+	_assert(bm.active_supply_drops.is_empty() and u_naz_t5.current_hp > naz_hp_before_supply + 150.0, "T03-05: Injured ally moved to Supply Drop, recovered HP, and Supply disappeared")
+	bm._process(0.1)
+	_assert(u_naz_t5.ai.state != CombatEnums.AIState.IDLE and u_naz_t5.get_current_target() != null, "T03-05: Ally immediately returned to normal Auto Combat after picking up Supply Drop")
+	bm.config.enable_ex_skill_scene = true
+	main._on_return_to_party()
 
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)
