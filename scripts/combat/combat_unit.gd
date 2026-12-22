@@ -310,6 +310,10 @@ func _deliver_normal_attack_damage(target: Node2D) -> void:
 func apply_damage(source: Node, raw_damage: float, type_multiplier: float, attack_type: CombatEnums.AttackType, is_skill: bool) -> void:
 	if not _alive or not behavior_damageable:
 		return
+	# T03-07: Do NOT deal extra damage to players after final Boss defeat has decided the wave/stage!
+	if faction == CombatEnums.Faction.PLAYER and battle_manager != null and battle_manager.is_boss_slowmo_active():
+		if battle_manager._count_alive_combat_units(CombatEnums.Faction.ENEMY) <= 0:
+			return
 
 	var shield_res := shield_manager.absorb_damage(raw_damage)
 	var absorbed: float = float(shield_res["absorbed"])

@@ -25,6 +25,12 @@ extends Resource
 @export var enable_ex_skill_scene: bool = true
 @export var ex_skill_scene_duration: float = 0.80
 
+@export_group("Boss Defeat Slow Motion (T03-07)")
+@export var boss_slowmo_enabled: bool = true
+@export var boss_slowmo_time_scale: float = 0.25
+@export var boss_slowmo_duration: float = 1.20 ## Real-time seconds (independent of x1/x2 speed & slow-mo scale)
+@export var boss_slowmo_ramp_out_ratio: float = 0.30 ## Final 30% smoothly interpolates back to 1.0x
+
 @export_group("Shared Cost & Skill Cards")
 @export var max_cost: float = 10.0
 @export var initial_cost: float = 5.0

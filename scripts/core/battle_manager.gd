@@ -34,6 +34,13 @@ var enemy_support_units: Array[SupportUnit] = []
 var focus_target: CombatUnit = null
 var selected_card_index: int = -1
 var _active_skill_scene: Dictionary = {}
+# T03-07 Boss Defeat Slow Motion (Combat Simulation ONLY; Engine.time_scale, UI & BGM stay at 1.0x!)
+var _boss_slowmo_active: bool = false
+var _boss_slowmo_elapsed: float = 0.0
+var _boss_slowmo_duration: float = 1.2
+var _boss_slowmo_target_scale: float = 0.25
+var _boss_slowmo_current_scale: float = 1.0
+var _slowmo_triggered_boss_ids: Dictionary = {}
 ## Optional PvE Enemy Set spawn override (T02-11; replaced/extended by PveEncounterController in T02-12)
 var _active_enemy_set_plan: Array[Dictionary] = []
 var _active_enemy_set_name: String = ""
@@ -93,6 +100,8 @@ func start_pve_stage_battle(
 		return { "ok": false, "error": " | ".join(errs) }
 
 	current_stage = null
+	stop_boss_slowmo()
+	_slowmo_triggered_boss_ids.clear()
 	_cancel_skill_scene()
 	_clear_units()
 	skill_engine.reset()
@@ -201,6 +210,8 @@ func start_battle(stage: StageData) -> bool:
 		return false
 
 	current_stage = stage
+	stop_boss_slowmo()
+	_slowmo_triggered_boss_ids.clear()
 	_cancel_skill_scene()
 	_clear_units()
 	skill_engine.reset()
@@ -255,6 +266,7 @@ func start_battle(stage: StageData) -> bool:
 
 func stop_to_pre_battle() -> void:
 	battle_timer.stop()
+	stop_boss_slowmo()
 	cancel_skill_selection()
 	_cancel_skill_scene()
 	_clear_units()
@@ -265,6 +277,8 @@ func stop_to_pre_battle() -> void:
 func respawn_enemies() -> void:
 	if current_stage == null or battle_state == CombatEnums.BattleState.PRE_BATTLE:
 		return
+	stop_boss_slowmo()
+	_slowmo_triggered_boss_ids.clear()
 	cancel_skill_selection()
 	_cancel_skill_scene()
 	set_focus_target(null)
@@ -359,6 +373,75 @@ func _clear_units() -> void:
 	player_support_units.clear()
 	enemy_support_units.clear()
 
+func _exit_tree() -> void:
+	stop_boss_slowmo()
+
+func is_boss_slowmo_active() -> bool:
+	return _boss_slowmo_active
+
+func get_boss_slowmo_scale() -> float:
+	return _boss_slowmo_current_scale
+
+func is_boss_slowmo_allowed_for_current_stage() -> bool:
+	if config == null or not config.boss_slowmo_enabled:
+		return false
+	if pve_controller != null and pve_controller.active:
+		var scfg: Dictionary = pve_controller.stage_config
+		var stype: int = int(scfg.get("stage_type", 0))
+		if stype == int(CombatEnums.StageType.MONEY_FARM):
+			return false
+		if scfg.has("boss_slowmo_enabled"):
+			return bool(scfg["boss_slowmo_enabled"])
+		# Enabled in Adventure, Disabled by default in EXP Farm!
+		return stype == int(CombatEnums.StageType.ADVENTURE)
+	return true
+
+func _try_trigger_boss_slowmo(boss_unit: CombatUnit) -> void:
+	if boss_unit == null or boss_unit.faction != CombatEnums.Faction.ENEMY or boss_unit.unit_data == null:
+		return
+	var is_boss: bool = (
+		boss_unit.unit_data.enemy_tier == CombatEnums.EnemyTier.BOSS
+		or boss_unit.unit_data.unit_class == CombatEnums.UnitClass.BOSS
+	)
+	if not is_boss or not is_boss_slowmo_allowed_for_current_stage():
+		return
+	var inst_id: int = boss_unit.get_instance_id()
+	if _slowmo_triggered_boss_ids.has(inst_id):
+		return
+	_slowmo_triggered_boss_ids[inst_id] = true
+	_boss_slowmo_active = true
+	_boss_slowmo_elapsed = 0.0
+	_boss_slowmo_duration = maxf(0.2, config.boss_slowmo_duration)
+	_boss_slowmo_target_scale = clampf(config.boss_slowmo_time_scale, 0.05, 0.95)
+	_boss_slowmo_current_scale = _boss_slowmo_target_scale
+	# Cancel any pending boss skills on remaining units if no enemies remain
+	if _count_alive_combat_units(CombatEnums.Faction.ENEMY) <= 0:
+		skill_engine.clear_pending_enemy_impacts()
+	CombatEvents.boss_defeat_slowmo_started.emit(boss_unit, _boss_slowmo_duration, _boss_slowmo_target_scale)
+
+func stop_boss_slowmo() -> void:
+	var was_active: bool = _boss_slowmo_active
+	_boss_slowmo_active = false
+	_boss_slowmo_elapsed = 0.0
+	_boss_slowmo_current_scale = 1.0
+	if was_active:
+		CombatEvents.boss_defeat_slowmo_ended.emit()
+
+func _step_boss_slowmo(real_delta: float) -> void:
+	if not _boss_slowmo_active:
+		_boss_slowmo_current_scale = 1.0
+		return
+	_boss_slowmo_elapsed += maxf(0.0, real_delta)
+	var ratio: float = clampf(_boss_slowmo_elapsed / maxf(0.05, _boss_slowmo_duration), 0.0, 1.0)
+	var ramp_start: float = clampf(1.0 - config.boss_slowmo_ramp_out_ratio, 0.1, 0.98)
+	if ratio < ramp_start:
+		_boss_slowmo_current_scale = _boss_slowmo_target_scale
+	else:
+		var t: float = clampf((ratio - ramp_start) / maxf(0.01, 1.0 - ramp_start), 0.0, 1.0)
+		_boss_slowmo_current_scale = lerpf(_boss_slowmo_target_scale, 1.0, t * t * (3.0 - 2.0 * t))
+	if _boss_slowmo_elapsed >= _boss_slowmo_duration:
+		stop_boss_slowmo()
+
 func is_in_skill_scene() -> bool:
 	return not _active_skill_scene.is_empty()
 
@@ -425,6 +508,11 @@ func _process(delta: float) -> void:
 	if b_delta <= 0.0:
 		return
 
+	# T03-07: Boss Defeat Slow Motion scales ONLY combat simulation delta using Real Time (UI & BGM stay at 1.0x!)
+	if _boss_slowmo_active:
+		_step_boss_slowmo(delta)
+		b_delta *= _boss_slowmo_current_scale
+
 	cost_manager.step(b_delta)
 	if is_competitive_enemy_active():
 		enemy_cost_manager.step(b_delta)
@@ -459,6 +547,10 @@ func _check_victory_or_defeat(b_delta: float = 0.0) -> void:
 		if is_instance_valid(p) and p.is_alive():
 			alive_players += 1
 
+	# T03-07: Hold Wave Transition / Stage Victory until Boss Defeat Slow Motion completes! (Immediate Defeat still allowed)
+	if _boss_slowmo_active and alive_players > 0:
+		return
+
 	if pve_controller != null and pve_controller.active:
 		var pve_outcome: String = pve_controller.step(b_delta, alive_players, alive_enemies)
 		if pve_outcome == "VICTORY":
@@ -490,6 +582,7 @@ func _check_victory_or_defeat(b_delta: float = 0.0) -> void:
 
 func _end_battle(victory: bool, reason: String) -> void:
 	battle_timer.stop()
+	stop_boss_slowmo()
 	if stats_tracker != null:
 		stats_tracker.stop_recording()
 	skill_engine.reset()
@@ -663,3 +756,4 @@ func _on_unit_defeated(unit: Node, _killer: Node) -> void:
 			cost_manager.set_active_combat_units(_count_alive_combat_units(CombatEnums.Faction.PLAYER))
 		else:
 			enemy_cost_manager.set_active_combat_units(_count_alive_combat_units(CombatEnums.Faction.ENEMY))
+			_try_trigger_boss_slowmo(cu)

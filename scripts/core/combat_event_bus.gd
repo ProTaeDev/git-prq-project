@@ -41,3 +41,7 @@ signal boss_skill_telegraph_started(boss: Node, telegraph: Dictionary)
 signal boss_skill_telegraph_updated(boss: Node, telegraph: Dictionary)
 signal boss_skill_executed(boss: Node, skill: BossSkillData, hit_units: Array, total_damage: float)
 signal boss_skill_cancelled(boss: Node, skill: BossSkillData, interrupted: bool)
+
+# T03-07 Boss Defeat Slow Motion Events
+signal boss_defeat_slowmo_started(boss: Node, duration_sec: float, time_scale: float)
+signal boss_defeat_slowmo_ended()

@@ -900,11 +900,12 @@ func _run_tests() -> void:
 		bm._process(0.05)
 	_assert(bm.pve_controller.get_display_wave_number() == 3 and bm.enemy_combat_units.size() == 7, "T02-12: Wave 3 (Giant Slime Guard, 7 enemies) spawned cleanly")
 
-	# Clear Wave 3 -> Stage Clear VICTORY!
+	# Clear Wave 3 -> Boss Defeat Slow Motion (1.2s) -> Stage Clear VICTORY!
 	for eu in bm.enemy_combat_units:
 		if is_instance_valid(eu) and eu.is_alive():
 			eu.apply_damage(p_nad, 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
-	bm._process(0.05)
+	for _sm_w3 in range(28):
+		bm._process(0.05)
 	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY and bm.pve_controller.wave_cleared_count == 3, "T02-12: Clearing Wave 3 triggered Stage Victory cleanly")
 	_assert(wave_events == [1, 2, 3], "T02-12: Exact sequential wave sequence [1, 2, 3] with ZERO duplicate wave triggers")
 
@@ -916,7 +917,8 @@ func _run_tests() -> void:
 	for eu in bm.enemy_combat_units:
 		if is_instance_valid(eu) and eu.is_alive():
 			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
-	bm._process(0.05)
+	for _sm_sw in range(28):
+		bm._process(0.05)
 	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY, "T02-12: Test Selected Wave triggered Victory on clearing that single Wave")
 
 	# 4) Defeat stops Wave Progression immediately
@@ -1029,7 +1031,11 @@ func _run_tests() -> void:
 	for eu in bm.enemy_combat_units:
 		if is_instance_valid(eu) and eu.is_alive():
 			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
-	bm._process(0.05)
+	# T03-07: Boss Defeat Slow Motion (1.2s real time) plays cleanly before Victory transition!
+	for _sm in range(30):
+		bm._process(0.05)
+		if bm.battle_state == CombatEnums.BattleState.VICTORY:
+			break
 	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY and bm.pve_controller.wave_cleared_count == 3, "T03-02: Continuous Adventure Stage 'Slime Adventure' cleared all 3 Blocks cleanly!")
 	main._on_return_to_party()
 
@@ -1244,6 +1250,60 @@ func _run_tests() -> void:
 	var mon_res_txt: String = main.battle_ui._result_reason.text
 	_assert("Average DPS:" in mon_res_txt and "Highest Single Hit:" in mon_res_txt and "Tier: [PLATINUM]" in mon_res_txt and "Money Reward Preview:" in mon_res_txt, "T03-04: Money Farm Result Screen displays DPS, Highest Hit, Platinum Tier & Money Preview")
 	main._on_return_to_party()
+
+	# --- T03-07: Boss Defeat Slow Motion (Real-time 0.25x / 1.2s, UI & BGM 1.0x, Stage Rules & Reset Guarantee) ---
+	ps.clear_player()
+	ps.add_player_unit(orig_naz)
+	ps.add_player_unit(reg.wildflowers_by_id["nadeshiko"])
+	main._on_play_pve_stage(adv_stage, 2) # Wave 3 (Giant Slime Guard — Adventure Stage)
+	await get_tree().process_frame
+	for _m_sm in range(45):
+		bm._process(0.05)
+		if bm.pve_controller.wave_state == PveEncounterController.WaveState.IN_COMBAT:
+			break
+	var boss_sm_u: CombatUnit = null
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.unit_data.enemy_tier == CombatEnums.EnemyTier.BOSS:
+			boss_sm_u = eu
+	_assert(boss_sm_u != null, "T03-07: Located Boss Giant Slime in Adventure Wave 3")
+	# Defeat all enemies including Boss -> Boss Defeat Slow Motion triggers & holds Victory!
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	_assert(bm.is_boss_slowmo_active() and is_equal_approx(bm.get_boss_slowmo_scale(), 0.25), "T03-07: Defeating Boss triggered 0.25x Combat Slow Motion")
+	_assert(is_equal_approx(Engine.time_scale, 1.0), "T03-07: Engine.time_scale stayed 1.0x (UI & BGM unaffected by Slow Motion)")
+	# Extra damage to player blocked once final Boss defeated during Slow Motion
+	var p_hp_guard: float = bm.player_combat_units[0].current_hp
+	bm.player_combat_units[0].apply_damage(boss_sm_u, 500.0, 1.0, CombatEnums.AttackType.STRIKE, false)
+	_assert(is_equal_approx(bm.player_combat_units[0].current_hp, p_hp_guard), "T03-07: Blocked extra player damage after final Boss defeat during Slow Motion")
+	# Step 0.5s real time -> STILL in Slow Motion and Victory still delayed!
+	bm._process(0.5)
+	_assert(bm.is_boss_slowmo_active() and bm.battle_state == CombatEnums.BattleState.RUNNING, "T03-07: Victory transition delayed cleanly while Slow Motion active (0.5s / 1.2s)")
+	# Step past 1.2s real time -> Slow Motion finishes smoothly, speed restores to 1.0x, Victory fires!
+	bm._process(0.8)
+	bm._process(0.05)
+	_assert(not bm.is_boss_slowmo_active() and is_equal_approx(bm.get_boss_slowmo_scale(), 1.0) and bm.battle_state == CombatEnums.BattleState.VICTORY, "T03-07: Slow Motion finished cleanly after 1.2s real time, restored 1.0x speed, and triggered Victory")
+
+	# Verify Stage Type Rules: EXP Farm disabled by default, Money Farm always disabled, Stop/Return resets immediately!
+	main._on_play_pve_stage(exp_st, -1)
+	await get_tree().process_frame
+	_assert(not bm.is_boss_slowmo_allowed_for_current_stage(), "T03-07: EXP Farm disables Boss Defeat Slow Motion by default")
+	main._on_play_pve_stage(mon_st, -1)
+	await get_tree().process_frame
+	_assert(not bm.is_boss_slowmo_allowed_for_current_stage(), "T03-07: Money Farm always disables Boss Defeat Slow Motion")
+	# Verify Restart / Exit during active Slow Motion guarantees immediate speed restore
+	main._on_play_pve_stage(adv_stage, 2)
+	await get_tree().process_frame
+	for _m_sm2 in range(45):
+		bm._process(0.05)
+		if bm.pve_controller.wave_state == PveEncounterController.WaveState.IN_COMBAT:
+			break
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.unit_data.enemy_tier == CombatEnums.EnemyTier.BOSS:
+			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	_assert(bm.is_boss_slowmo_active(), "T03-07: Slow Motion active before mid-slowmo Exit")
+	main._on_return_to_party()
+	_assert(not bm.is_boss_slowmo_active() and is_equal_approx(bm.get_boss_slowmo_scale(), 1.0), "T03-07: Returning to Party mid-Slow-Motion guaranteed immediate 1.0x speed restore")
 
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)
