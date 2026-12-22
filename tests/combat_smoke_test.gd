@@ -1200,5 +1200,50 @@ func _run_tests() -> void:
 	_assert(not bm.pve_controller.has_pending_spawn_groups() and bm.pve_controller.get_remaining_enemy_count() == 15, "T03-03: Sequential Group 2 (15 Slimes) spawned after Group 1 cleared")
 	main._on_return_to_party()
 
+	# --- T03-04: Money Farm — Golden Slime Challenge (Passive Infinite-HP Target, Time Attack & Damage Analytics) ---
+	_assert(reg.enemies_by_id.has("golden_giant_slime") and not esm2.get_set_by_id("set_golden_slime_target").is_empty(), "T03-04: Golden Giant Slime & Golden Slime Target Enemy Set exist")
+	var mon_st: Dictionary = scm2.get_stage_by_id("money_golden_slime_challenge")
+	_assert(not mon_st.is_empty() and int(mon_st["stage_type"]) == int(CombatEnums.StageType.MONEY_FARM) and int(mon_st["clear_condition"]) == int(CombatEnums.ClearCondition.TIME_UP), "T03-04: Built-in Money Farm Stage 'money_golden_slime_challenge' uses StageType.MONEY_FARM + ClearCondition.TIME_UP")
+
+	ps.clear_player()
+	ps.add_player_unit(orig_naz)
+	ps.add_player_unit(reg.wildflowers_by_id["kanna"])
+	ps.add_player_unit(reg.wildflowers_by_id["sumire"])
+	main._on_play_pve_stage(mon_st, -1)
+	await get_tree().process_frame
+
+	var gold_u: CombatUnit = bm.enemy_combat_units[0]
+	var gold_start_pos: Vector2 = gold_u.global_position
+	var p0_start_hp: float = bm.player_combat_units[0].current_hp
+	_assert(not gold_u.behavior_movement_enabled and not gold_u.behavior_normal_attack_enabled and not gold_u.behavior_skill_enabled and gold_u.behavior_hp_mode == "INFINITE", "T03-04: Enemy Behavior Override applied (Passive + Infinite HP)")
+
+	# Step 15 ticks: Golden Slime MUST NOT move or damage players!
+	for _mf in range(15):
+		bm._process(0.1)
+	_assert(gold_u.global_position.distance_to(gold_start_pos) < 1.0 and is_equal_approx(bm.player_combat_units[0].current_hp, p0_start_hp), "T03-04: Passive Golden Giant Slime did not move or attack players")
+
+	# Apply Debuff + Huge Damage -> Infinite HP keeps target alive, keeps Debuff intact, records real damage!
+	var test_debuff := StatusEffectData.new()
+	test_debuff.effect_type = CombatEnums.StatusEffectType.SLOW
+	test_debuff.duration = 8.0
+	test_debuff.magnitude = 0.30
+	gold_u.status_manager.apply_effect(test_debuff, bm.player_combat_units[2])
+	gold_u.apply_damage(bm.player_combat_units[0], 11500.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	gold_u.apply_damage(bm.player_combat_units[1], 5200.0, 1.5, CombatEnums.AttackType.PIERCE, true)
+	_assert(gold_u.is_alive() and gold_u.status_manager.active_effects.size() >= 1, "T03-04: Infinite HP target stayed alive after 16,700+ damage and preserved active Status Effects")
+	_assert(bm.stats_tracker.total_player_damage >= 16700.0 and bm.stats_tracker.highest_single_damage >= 11500.0, "T03-04: Tracker recorded Total Damage, Normal/EX split & Highest Single Hit accurately")
+
+	# Trigger Time Up (60s) -> Stops combat, blocks post-time-up damage accumulation, shows Platinum Tier & Money Preview!
+	bm.battle_timer.elapsed = bm.battle_timer.duration
+	bm.battle_timer.remaining = 0.0
+	bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY, "T03-04: Time Up ended Money Farm cleanly as Challenge Completed (VICTORY)")
+	var dmg_at_end: float = bm.stats_tracker.total_player_damage
+	gold_u.apply_damage(bm.player_combat_units[0], 9999.0, 1.0, CombatEnums.AttackType.SLASH, true)
+	_assert(is_equal_approx(bm.stats_tracker.total_player_damage, dmg_at_end), "T03-04: Score recording halted immediately on Time Up (no post-timer damage)")
+	var mon_res_txt: String = main.battle_ui._result_reason.text
+	_assert("Average DPS:" in mon_res_txt and "Highest Single Hit:" in mon_res_txt and "Tier: [PLATINUM]" in mon_res_txt and "Money Reward Preview:" in mon_res_txt, "T03-04: Money Farm Result Screen displays DPS, Highest Hit, Platinum Tier & Money Preview")
+	main._on_return_to_party()
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

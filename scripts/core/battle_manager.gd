@@ -164,6 +164,10 @@ func spawn_pve_wave_enemies(spawns: Array) -> void:
 		var spawn_pos: Vector2 = sp["pos"]
 		var delay: float = float(idx % 6) * 0.03
 		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, idx, spawn_pos, delay)
+		if pve_controller != null and pve_controller.active:
+			var ovr: Dictionary = pve_controller.stage_config.get("enemy_behavior_override", {})
+			if not ovr.is_empty():
+				unit.apply_behavior_override(ovr)
 		enemy_combat_units.append(unit)
 	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
 
@@ -176,6 +180,10 @@ func append_pve_wave_enemies(spawns: Array) -> void:
 		var spawn_pos: Vector2 = sp["pos"]
 		var delay: float = float(idx % 6) * 0.03
 		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, base_idx + idx, spawn_pos, delay)
+		if pve_controller != null and pve_controller.active:
+			var ovr: Dictionary = pve_controller.stage_config.get("enemy_behavior_override", {})
+			if not ovr.is_empty():
+				unit.apply_behavior_override(ovr)
 		enemy_combat_units.append(unit)
 	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
 
@@ -401,7 +409,19 @@ func _process(delta: float) -> void:
 			_finish_skill_scene()
 		return
 
-	var b_delta := battle_timer.step(delta)
+	var traveling: bool = (pve_controller != null and pve_controller.is_traveling())
+	var is_time_attack: bool = (
+		pve_controller != null
+		and pve_controller.active
+		and int(pve_controller.stage_config.get("clear_condition", 0)) == int(CombatEnums.ClearCondition.TIME_UP)
+	)
+	# T03-04: Time Attack timer starts ONLY when Combat begins (never ticks down during Travel!)
+	var b_delta: float = 0.0
+	if is_time_attack and traveling:
+		if not battle_timer.paused:
+			b_delta = delta * battle_timer.speed_multiplier * battle_timer.aiming_scale
+	else:
+		b_delta = battle_timer.step(delta)
 	if b_delta <= 0.0:
 		return
 
@@ -412,7 +432,6 @@ func _process(delta: float) -> void:
 	skill_engine.step(b_delta)
 
 	var all_combat := get_all_combat_units()
-	var traveling: bool = (pve_controller != null and pve_controller.is_traveling())
 	if not traveling:
 		for u in player_combat_units:
 			if is_instance_valid(u) and u.is_alive():
@@ -450,7 +469,12 @@ func _check_victory_or_defeat(b_delta: float = 0.0) -> void:
 			_end_battle(false, "All party Combat Units defeated on Wave %d." % pve_controller.get_display_wave_number())
 			return
 		if battle_timer.is_expired():
-			_end_battle(false, "Battle Timer expired on Wave %d." % pve_controller.get_display_wave_number())
+			var clear_cond: int = int(pve_controller.stage_config.get("clear_condition", 0))
+			if clear_cond == int(CombatEnums.ClearCondition.TIME_UP):
+				var sname_t := str(pve_controller.stage_config.get("stage_name", "Time Attack"))
+				_end_battle(true, "%s — TIME UP! (%.0fs Challenge Completed)" % [sname_t, battle_timer.duration])
+			else:
+				_end_battle(false, "Battle Timer expired on Wave %d." % pve_controller.get_display_wave_number())
 			return
 		return
 
@@ -468,6 +492,7 @@ func _end_battle(victory: bool, reason: String) -> void:
 	battle_timer.stop()
 	if stats_tracker != null:
 		stats_tracker.stop_recording()
+	skill_engine.reset()
 	cancel_skill_selection()
 	_cancel_skill_scene()
 	_set_battle_state(CombatEnums.BattleState.VICTORY if victory else CombatEnums.BattleState.DEFEAT)

@@ -1320,6 +1320,23 @@ func _on_battle_ended(victory: bool, reason: String) -> void:
 				lines.append("EXP Reward Preview: +%d EXP  (Clear +%d + %d Slimes × %d)" % [
 					int(exp_r["total_exp"]), int(exp_r["clear_bonus"]), st.total_enemies_defeated, int(exp_r["exp_per_enemy"])
 				])
+			elif stype == int(CombatEnums.StageType.MONEY_FARM):
+				var t_limit: float = battle_manager.battle_timer.duration if battle_manager.battle_timer != null else 60.0
+				var dps: float = st.get_average_dps(maxf(0.1, clear_s))
+				var mon_r := CombatStatsTracker.compute_money_reward_preview(scfg, st.total_player_damage)
+				lines.append("Time Limit: %.0fs  |  Average DPS: %.1f / s  |  Highest Single Hit: %.0f (%s)" % [
+					t_limit, dps, st.highest_single_damage, st.highest_single_source if not st.highest_single_source.is_empty() else "-"
+				])
+				if not st.skill_timeline.is_empty():
+					var tl_parts: Array[String] = []
+					for ev in st.skill_timeline.slice(0, 6):
+						tl_parts.append("%.1fs %s:%s" % [float(ev["time"]), str(ev["unit_name"]), str(ev["skill_name"])])
+					if st.skill_timeline.size() > 6:
+						tl_parts.append("(+%d more)" % (st.skill_timeline.size() - 6))
+					lines.append("Skill Timeline: " + " → ".join(tl_parts))
+				lines.append("Tier: [%s]  |  Money Reward Preview: +%d Gold  (Base %d + Dmg %d + Tier %d)" % [
+					str(mon_r["tier_name"]).to_upper(), int(mon_r["total_money"]), int(mon_r["base_money"]), int(mon_r["damage_bonus"]), int(mon_r["tier_bonus"])
+				])
 	else:
 		lines.append("Stage Clear Time: %.2fs" % clear_s)
 	_result_reason.text = "\n".join(lines)

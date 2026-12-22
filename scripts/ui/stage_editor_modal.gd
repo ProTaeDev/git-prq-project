@@ -46,6 +46,10 @@ var _co_cost_chk: CheckBox
 var _co_revive_chk: CheckBox
 var _co_buff_chk: CheckBox
 var _co_delay_input: LineEdit
+var _ovr_move_chk: CheckBox
+var _ovr_atk_chk: CheckBox
+var _ovr_skill_chk: CheckBox
+var _ovr_inf_hp_chk: CheckBox
 
 var _waves_vbox: VBoxContainer
 var _add_wave_btn: Button
@@ -238,6 +242,24 @@ func _build_ui() -> void:
 			_set_co("wave_transition_delay", maxf(0.0, float(v.strip_edges())))
 	); co_row.add_child(_co_delay_input)
 
+	# T03-04 Enemy Behavior Override & Time Attack Presets Row
+	var ovr_row := HBoxContainer.new(); ovr_row.add_theme_constant_override("separation", 8); rv.add_child(ovr_row)
+	ovr_row.add_child(_lbl("Enemy Behavior:"))
+	_ovr_move_chk = CheckBox.new(); _ovr_move_chk.text = "Move"; _ovr_move_chk.toggled.connect(func(on: bool): _set_ovr("movement_enabled", on)); ovr_row.add_child(_ovr_move_chk)
+	_ovr_atk_chk = CheckBox.new(); _ovr_atk_chk.text = "Normal Atk"; _ovr_atk_chk.toggled.connect(func(on: bool): _set_ovr("normal_attack_enabled", on)); ovr_row.add_child(_ovr_atk_chk)
+	_ovr_skill_chk = CheckBox.new(); _ovr_skill_chk.text = "Skills"; _ovr_skill_chk.toggled.connect(func(on: bool): _set_ovr("skill_enabled", on)); ovr_row.add_child(_ovr_skill_chk)
+	_ovr_inf_hp_chk = CheckBox.new(); _ovr_inf_hp_chk.text = "Infinite HP"; _ovr_inf_hp_chk.toggled.connect(func(on: bool): _set_ovr("hp_mode", "INFINITE" if on else "NORMAL")); ovr_row.add_child(_ovr_inf_hp_chk)
+	ovr_row.add_child(_lbl("Time:"))
+	for tsec in [30, 60, 90]:
+		var s_val: int = tsec
+		var tb := Button.new(); tb.text = "%ds" % s_val; tb.custom_minimum_size = Vector2(36, 22); tb.add_theme_font_size_override("font_size", 10)
+		tb.pressed.connect(func():
+			if _is_editable():
+				_working_stage["battle_duration"] = float(s_val)
+				_dur_input.text = str(s_val)
+				_mark_unsaved()
+		); ovr_row.add_child(tb)
+
 	# Summary + Waves Header
 	var wh := HBoxContainer.new(); rv.add_child(wh)
 	_summary_lbl = Label.new(); _summary_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; _summary_lbl.add_theme_font_size_override("font_size", 12); wh.add_child(_summary_lbl)
@@ -271,6 +293,17 @@ func _set_co(key: String, val) -> void:
 	var co: Dictionary = _working_stage.get("carry_over", StageConfigManager.default_carry_over())
 	co[key] = val
 	_working_stage["carry_over"] = co
+	_mark_unsaved()
+
+func _set_ovr(key: String, val) -> void:
+	if _working_stage.is_empty():
+		return
+	var ovr: Dictionary = _working_stage.get("enemy_behavior_override", {
+		"movement_enabled": true, "normal_attack_enabled": true, "skill_enabled": true,
+		"targetable": true, "damageable": true, "hp_mode": "NORMAL",
+	})
+	ovr[key] = val
+	_working_stage["enemy_behavior_override"] = ovr
 	_mark_unsaved()
 
 func _is_editable() -> bool:
@@ -315,6 +348,12 @@ func _refresh_editor() -> void:
 	_co_revive_chk.button_pressed = bool(co.get("dead_revival", false)); _co_revive_chk.disabled = not editable
 	_co_buff_chk.button_pressed = bool(co.get("buff_debuff_carry_over", true)); _co_buff_chk.disabled = not editable
 	_co_delay_input.text = "%.1f" % float(co.get("wave_transition_delay", 1.5)); _co_delay_input.editable = editable
+
+	var ovr: Dictionary = _working_stage.get("enemy_behavior_override", {})
+	_ovr_move_chk.button_pressed = bool(ovr.get("movement_enabled", true)); _ovr_move_chk.disabled = not editable
+	_ovr_atk_chk.button_pressed = bool(ovr.get("normal_attack_enabled", true)); _ovr_atk_chk.disabled = not editable
+	_ovr_skill_chk.button_pressed = bool(ovr.get("skill_enabled", true)); _ovr_skill_chk.disabled = not editable
+	_ovr_inf_hp_chk.button_pressed = str(ovr.get("hp_mode", "NORMAL")).to_upper() == "INFINITE"; _ovr_inf_hp_chk.disabled = not editable
 
 	_rebuild_waves_list()
 	_refresh_summary()

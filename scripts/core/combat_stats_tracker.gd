@@ -119,3 +119,30 @@ static func compute_exp_reward_preview(stage_cfg: Dictionary, victory: bool, ene
 		"enemy_bonus": enemies_defeated * per_enemy,
 		"total_exp": total_exp,
 	}
+
+static func compute_money_reward_preview(stage_cfg: Dictionary, total_damage: float) -> Dictionary:
+	var rp: Dictionary = stage_cfg.get("reward_preview", {})
+	var base_money: int = int(rp.get("base_money", 500))
+	var per_1k: int = int(rp.get("money_per_1000_dmg", 250))
+	var tiers: Array = rp.get("tiers", [
+		{ "name": "Bronze", "min_damage": 0.0, "bonus_money": 200 },
+		{ "name": "Silver", "min_damage": 4000.0, "bonus_money": 800 },
+		{ "name": "Gold", "min_damage": 9000.0, "bonus_money": 2000 },
+		{ "name": "Platinum", "min_damage": 16000.0, "bonus_money": 4500 },
+	])
+	var tier_name: String = "Bronze"
+	var tier_bonus: int = 0
+	for tv in tiers:
+		if tv is Dictionary:
+			var td: Dictionary = tv
+			if total_damage >= float(td.get("min_damage", 0.0)):
+				tier_name = str(td.get("name", "Bronze"))
+				tier_bonus = int(td.get("bonus_money", 0))
+	var dmg_bonus: int = int(floor(maxf(0.0, total_damage) / 1000.0)) * per_1k
+	return {
+		"tier_name": tier_name,
+		"base_money": base_money,
+		"damage_bonus": dmg_bonus,
+		"tier_bonus": tier_bonus,
+		"total_money": base_money + dmg_bonus + tier_bonus,
+	}

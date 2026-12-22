@@ -96,22 +96,33 @@ func step(battle_delta: float, all_units: Array, focus_target: Node2D, config: B
 		if dist <= enter_range_px:
 			_in_attack_stance = true
 
-	# 3. Move Toward Target OR Stop & Attack
+	# 3. Move Toward Target OR Stop & Attack (respects T03-04 Enemy Behavior Override!)
+	var can_move: bool = unit.behavior_movement_enabled if ("behavior_movement_enabled" in unit) else true
+	var can_atk: bool = unit.behavior_normal_attack_enabled if ("behavior_normal_attack_enabled" in unit) else true
+	if not can_move and not can_atk:
+		state = CombatEnums.AIState.IDLE
+		unit.anim_state = CombatEnums.UnitAnimState.IDLE
+		return
 	if not _in_attack_stance:
-		state = CombatEnums.AIState.MOVE
-		unit.anim_state = CombatEnums.UnitAnimState.RUN
-		MovementSystem.move_unit_toward(
-			unit,
-			current_target.global_position,
-			unit.get_effective_move_speed() * u_px,
-			battle_delta,
-			all_units,
-			config
-		)
+		if can_move:
+			state = CombatEnums.AIState.MOVE
+			unit.anim_state = CombatEnums.UnitAnimState.RUN
+			MovementSystem.move_unit_toward(
+				unit,
+				current_target.global_position,
+				unit.get_effective_move_speed() * u_px,
+				battle_delta,
+				all_units,
+				config
+			)
+		else:
+			state = CombatEnums.AIState.IDLE
+			unit.anim_state = CombatEnums.UnitAnimState.IDLE
 	else:
 		state = CombatEnums.AIState.ATTACK
-		MovementSystem.apply_idle_separation(unit, battle_delta, all_units, config)
-		if _attack_cooldown <= 0.0:
+		if can_move:
+			MovementSystem.apply_idle_separation(unit, battle_delta, all_units, config)
+		if can_atk and _attack_cooldown <= 0.0:
 			if unit.perform_normal_attack(current_target):
 				_attack_cooldown = 1.0 / maxf(0.1, unit.unit_data.attack_speed)
 		else:

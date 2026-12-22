@@ -74,6 +74,18 @@ func _build_builtin_sets() -> void:
 		],
 	})
 
+	# 4) Enemy Set — Golden Giant Slime Target (T03-04 Money Farm Time Attack DPS Dummy)
+	_register_builtin({
+		"schema_version": SCHEMA_VERSION,
+		"config_type": "ORIGINAL",
+		"set_id": "set_golden_slime_target",
+		"display_name": "Golden Giant Slime Target",
+		"description": "1x Golden Giant Slime (Boss) — Time Attack burst & damage optimization target.",
+		"entries": [
+			make_entry("golden_giant_slime", 1, CombatEnums.SpawnFormation.CENTER, "MIDDLE", 64.0),
+		],
+	})
+
 func _register_builtin(d: Dictionary) -> void:
 	var sid := str(d["set_id"])
 	builtin_sets.append(d)

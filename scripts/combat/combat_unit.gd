@@ -56,6 +56,14 @@ var cast_progress: float = 0.0
 var casting_skill_name: String = ""
 var casting_accent_color: Color = Color("#7953B5")
 
+# Runtime Enemy Behavior Override (T03-04 Money Farm / Target Dummy — uses shared Combat Runtime!)
+var behavior_movement_enabled: bool = true
+var behavior_normal_attack_enabled: bool = true
+var behavior_skill_enabled: bool = true
+var behavior_targetable: bool = true
+var behavior_damageable: bool = true
+var behavior_hp_mode: String = "NORMAL" ## "NORMAL" | "INFINITE"
+
 func initialize(p_data: UnitData, p_faction: CombatEnums.Faction, p_slot_index: int, p_battle_manager: Node, p_entry_delay: float = 0.0) -> void:
 	unit_data = p_data
 	faction = p_faction
@@ -82,6 +90,18 @@ func initialize(p_data: UnitData, p_faction: CombatEnums.Faction, p_slot_index: 
 	# Single-direction rule: Player faces Right (+1), Enemy faces Left (-1)
 	_facing_sign = 1.0 if faction == CombatEnums.Faction.PLAYER else -1.0
 	_build_visuals()
+
+func apply_behavior_override(ovr: Dictionary) -> void:
+	if ovr.is_empty():
+		return
+	behavior_movement_enabled = bool(ovr.get("movement_enabled", true))
+	behavior_normal_attack_enabled = bool(ovr.get("normal_attack_enabled", true))
+	behavior_skill_enabled = bool(ovr.get("skill_enabled", true))
+	behavior_targetable = bool(ovr.get("targetable", true))
+	behavior_damageable = bool(ovr.get("damageable", true))
+	behavior_hp_mode = str(ovr.get("hp_mode", "NORMAL")).to_upper()
+	if boss_skill_controller != null:
+		boss_skill_controller.enabled = behavior_skill_enabled
 
 func is_alive() -> bool:
 	return _alive and current_hp > 0.0
@@ -288,7 +308,7 @@ func _deliver_normal_attack_damage(target: Node2D) -> void:
 	target.apply_damage(self, res.final_damage, res.type_multiplier, unit_data.attack_type, false)
 
 func apply_damage(source: Node, raw_damage: float, type_multiplier: float, attack_type: CombatEnums.AttackType, is_skill: bool) -> void:
-	if not _alive:
+	if not _alive or not behavior_damageable:
 		return
 
 	var shield_res := shield_manager.absorb_damage(raw_damage)
@@ -296,13 +316,17 @@ func apply_damage(source: Node, raw_damage: float, type_multiplier: float, attac
 	var hp_damage: float = float(shield_res["remaining_damage"])
 
 	if hp_damage > 0.0:
-		current_hp = maxf(0.0, current_hp - hp_damage)
+		if behavior_hp_mode == "INFINITE":
+			# T03-04: Infinite HP still accepts real damage, VFX, and Status Effects without dying or resetting!
+			current_hp = max_hp
+		else:
+			current_hp = maxf(0.0, current_hp - hp_damage)
 		_hit_flash_timer = 0.14
 		_hit_recoil_timer = 0.12
 
 	CombatEvents.damage_applied.emit(source, self, hp_damage, absorbed, type_multiplier, attack_type, is_skill)
 
-	if current_hp <= 0.0:
+	if behavior_hp_mode != "INFINITE" and current_hp <= 0.0:
 		_die(source)
 
 func apply_heal(source: Node, heal_amount: float) -> void:

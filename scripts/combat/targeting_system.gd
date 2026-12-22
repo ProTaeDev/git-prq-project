@@ -24,6 +24,8 @@ static func get_opponents(unit: Node, all_units: Array) -> Array:
 	for u in all_units:
 		if u == null or not is_instance_valid(u) or not u.is_alive():
 			continue
+		if "behavior_targetable" in u and not bool(u.behavior_targetable):
+			continue
 		if u.faction != unit.faction:
 			result.append(u)
 	return result

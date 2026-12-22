@@ -255,6 +255,50 @@ func _build_builtin_stages() -> void:
 	builtin_stages.append(exp_slime_30)
 	builtin_by_id["exp_slime_invasion_swarm_30"] = exp_slime_30
 
+	# T03-04 — Money Farm: Golden Slime Challenge (Time Attack 60s, Passive Infinite-HP Target, Burst & DPS Analytics)
+	var money_golden_slime := {
+		"schema_version": SCHEMA_VERSION,
+		"config_type": "ORIGINAL",
+		"stage_id": "money_golden_slime_challenge",
+		"stage_name": "Money Farm — Golden Slime Challenge",
+		"stage_type": int(CombatEnums.StageType.MONEY_FARM),
+		"clear_condition": int(CombatEnums.ClearCondition.TIME_UP),
+		"score_metric": int(CombatEnums.ScoreMetric.TOTAL_DAMAGE),
+		"reward_type": int(CombatEnums.RewardType.MONEY),
+		"use_continuous_blocks": false,
+		"block_spacing": 0.0,
+		"party_travel_speed": 2.3,
+		"description": "Money Farm (60s Time Attack): Deal maximum burst & sustained damage against Passive Infinite-HP Golden Giant Slime for Bronze/Silver/Gold/Platinum Rewards.",
+		"battlefield_ref": "arena_2d_extended",
+		"player_spawn_x": -460.0,
+		"enemy_spawn_zones": ["MIDDLE"],
+		"battle_duration": 60.0,
+		"carry_over": default_carry_over(),
+		"enemy_behavior_override": {
+			"movement_enabled": false,
+			"normal_attack_enabled": false,
+			"skill_enabled": false,
+			"targetable": true,
+			"damageable": true,
+			"hp_mode": "INFINITE",
+		},
+		"reward_preview": {
+			"base_money": 500,
+			"money_per_1000_dmg": 250,
+			"tiers": [
+				{ "name": "Bronze", "min_damage": 0.0, "bonus_money": 200 },
+				{ "name": "Silver", "min_damage": 4000.0, "bonus_money": 800 },
+				{ "name": "Gold", "min_damage": 9000.0, "bonus_money": 2000 },
+				{ "name": "Platinum", "min_damage": 16000.0, "bonus_money": 4500 },
+			],
+		},
+		"waves": [
+			make_wave(1, "Golden Slime Target", "set_golden_slime_target", "STAGE_START", 0.0, 0.0, 1450.0, 240.0),
+		],
+	}
+	builtin_stages.append(money_golden_slime)
+	builtin_by_id["money_golden_slime_challenge"] = money_golden_slime
+
 func is_builtin_stage_id(stage_id: String) -> bool:
 	return builtin_by_id.has(stage_id)
 

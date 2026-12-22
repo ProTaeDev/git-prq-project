@@ -362,6 +362,18 @@ func _build_enemies() -> void:
 	giant_slime.boss_skills = _build_giant_slime_boss_skills()
 	_register_original_enemy(giant_slime)
 
+	# T03-04 — Money Farm Target: Golden Giant Slime (Passive/Infinite HP configured via Enemy Behavior Override)
+	var golden_slime := _make_enemy(
+		"golden_giant_slime", "Golden Giant Slime", CombatEnums.UnitClass.BOSS, CombatEnums.CombatPosition.FRONT,
+		CombatEnums.AttackType.NONE, CombatEnums.DefenseType.LIGHT,
+		999999.0, 0.0, 0.60, 1.00, 1.40, false, Color("#F2C94C"), 1.65
+	)
+	golden_slime.secondary_color = Color("#FFF4C2")
+	golden_slime.enemy_tier = CombatEnums.EnemyTier.BOSS
+	golden_slime.visual_shape_id = "slime_boss"
+	golden_slime.collision_radius_px = 60.0
+	_register_original_enemy(golden_slime)
+
 ## T03-01 Section 5 — Initial Boss (Giant Slime) 4 AoE Skills + Conditional Rotation
 func _build_giant_slime_boss_skills() -> Array[BossSkillData]:
 	var s1 := BossSkillData.new()
