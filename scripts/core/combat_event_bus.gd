@@ -35,3 +35,9 @@ signal focus_target_changed(target: Node)
 signal pve_stage_started(stage_name: String, total_waves: int, single_wave_mode: bool)
 signal wave_started(wave_number: int, total_waves: int, wave_name: String, enemy_count: int)
 signal wave_transition_started(next_wave_number: int, total_waves: int, next_wave_name: String, delay_sec: float)
+
+# T03-01 Boss Skill & Telegraph Events
+signal boss_skill_telegraph_started(boss: Node, telegraph: Dictionary)
+signal boss_skill_telegraph_updated(boss: Node, telegraph: Dictionary)
+signal boss_skill_executed(boss: Node, skill: BossSkillData, hit_units: Array, total_damage: float)
+signal boss_skill_cancelled(boss: Node, skill: BossSkillData, interrupted: bool)

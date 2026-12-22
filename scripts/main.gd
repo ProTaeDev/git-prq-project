@@ -13,6 +13,7 @@ var stage_config_manager: StageConfigManager
 var battlefield: Battlefield2D
 var battle_manager: BattleManager
 var targeting_visuals: SkillTargetingVisuals
+var boss_telegraph_overlay: BossTelegraphOverlay
 var pve_debug_overlay: PveDebugOverlay
 var vfx_controller: VFXController
 var bgm_controller: BGMController
@@ -54,6 +55,11 @@ func _ready() -> void:
 	targeting_visuals.name = "SkillTargetingVisuals"
 	battlefield.add_child(targeting_visuals)
 	targeting_visuals.setup(registry.config)
+
+	boss_telegraph_overlay = BossTelegraphOverlay.new()
+	boss_telegraph_overlay.name = "BossTelegraphOverlay"
+	battlefield.add_child(boss_telegraph_overlay)
+	boss_telegraph_overlay.setup(registry.config)
 
 	vfx_controller = VFXController.new()
 	vfx_controller.name = "VFXController"
@@ -204,6 +210,7 @@ func _on_bgm_seek_near_end() -> void:
 func _on_return_to_party() -> void:
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
+	boss_telegraph_overlay.clear_all()
 	battle_manager.clear_enemy_set_override()
 	battlefield.reset_world_bounds()
 	battle_manager.stop_to_pre_battle()

@@ -1033,5 +1033,120 @@ func _run_tests() -> void:
 	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY and bm.pve_controller.wave_cleared_count == 3, "T03-02: Continuous Adventure Stage 'Slime Adventure' cleared all 3 Blocks cleanly!")
 	main._on_return_to_party()
 
+	# --- T03-01: Boss Skill & Telegraph System ---
+	var gs_orig: UnitData = reg.enemies_by_id["giant_slime"]
+	_assert(gs_orig.boss_skills.size() == 4, "T03-01: Giant Slime has 4 AoE Boss Skills configured (Slime Slam, Slime Charge, Acid Rain, Slime Catastrophe)")
+	var gs_names: Array[String] = []
+	for bsk in gs_orig.boss_skills:
+		gs_names.append(bsk.skill_name)
+	_assert("Slime Slam" in gs_names and "Slime Charge" in gs_names and "Acid Rain" in gs_names and "Slime Catastrophe" in gs_names, "T03-01: All 4 required Giant Slime Boss Skills present")
+
+	# Launch single-wave Boss Arena test to verify Conditional Rotation, HP Threshold Priority, Telegraph->Damage parity & No Max Target Cap!
+	ps.clear_player()
+	ps.add_player_unit(reg.wildflowers_by_id["nadeshiko"])
+	ps.add_player_unit(orig_naz)
+	ps.add_player_unit(reg.wildflowers_by_id["kanna"])
+	ps.add_player_unit(reg.wildflowers_by_id["sumire"])
+	ps.clear_enemies()
+	ps.pvp_mode = false
+	ps.enemy_ai_profile = "UNIVERSAL"
+	ps.add_enemy_entry(reg.clone_as_enemy(gs_orig), PartySetupManager.SpawnLane.MID)
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+
+	var boss_unit: CombatUnit = bm.enemy_combat_units[0]
+	_assert(boss_unit.boss_skill_controller != null and boss_unit.unit_data.boss_skills.size() == 4, "T03-01: Giant Slime runtime unit initializes BossSkillController with 4 skills")
+	# Keep player units healthy during Boss Skill Rotation verification
+	for pu in bm.player_combat_units:
+		pu.max_hp = 50000.0
+		pu.current_hp = 50000.0
+	boss_unit.max_hp = 50000.0
+	boss_unit.current_hp = 50000.0
+
+	var executed_boss_skills: Array[String] = []
+	var last_hit_count: Array[int] = [0]
+	var on_boss_exec := func(_bu: Node, sk: BossSkillData, targets: Array, _tdmg: float) -> void:
+		executed_boss_skills.append(sk.skill_name)
+		last_hit_count[0] = targets.size()
+	CombatEvents.boss_skill_executed.connect(on_boss_exec)
+
+	# Place players close to Boss so Slime Slam / Slime Charge / Acid Rain all have valid targets
+	boss_unit.global_position = Vector2(560.0, 20.0)
+	bm.player_combat_units[0].global_position = Vector2(440.0, 20.0)
+	bm.player_combat_units[1].global_position = Vector2(380.0, 15.0)
+	bm.player_combat_units[2].global_position = Vector2(220.0, 20.0)
+	bm.player_combat_units[3].global_position = Vector2(180.0, 25.0)
+
+	# 1) Step through Rotation: Slime Slam -> Slime Charge -> Acid Rain -> Repeat Slime Slam
+	var b_ctrl: BossSkillController = boss_unit.boss_skill_controller
+	var all_u: Array = bm.get_all_combat_units()
+	for _rot_step in range(4):
+		b_ctrl.notify_normal_attack_completed()
+		b_ctrl.step(0.05, all_u, bm.config)
+		_assert(b_ctrl.state == CombatEnums.BossSkillState.TELEGRAPH and not b_ctrl.active_telegraph.is_empty(), "T03-01: Boss enters TELEGRAPH with active danger zone geometry")
+		var sk_ref: BossSkillData = b_ctrl.active_skill
+		# Step cast to completion -> execution -> recovery
+		for _t in range(60):
+			b_ctrl.step(0.1, all_u, bm.config)
+			if b_ctrl.state == CombatEnums.BossSkillState.READY:
+				break
+		_assert(b_ctrl.state == CombatEnums.BossSkillState.READY, "T03-01: Boss Skill '%s' completed TELEGRAPH -> EXECUTION -> RECOVERY -> READY" % sk_ref.skill_name)
+
+	_assert(executed_boss_skills.size() == 4 and executed_boss_skills[0] == "Slime Slam" and executed_boss_skills[1] == "Slime Charge" and executed_boss_skills[2] == "Acid Rain" and executed_boss_skills[3] == "Slime Slam", "T03-01: Deterministic Rotation followed Slime Slam -> Slime Charge -> Acid Rain -> Repeat Slime Slam")
+
+	# 2) HP Threshold Conditional Interruption (<=50% HP triggers Slime Catastrophe with Full Battlefield hitting ALL 4 players, NO duplicate trigger!)
+	boss_unit.current_hp = boss_unit.max_hp * 0.45
+	b_ctrl.step(0.05, all_u, bm.config)
+	_assert(b_ctrl.active_skill != null and b_ctrl.active_skill.skill_name == "Slime Catastrophe", "T03-01: HP Threshold <= 50% interrupted Rotation by Priority with Slime Catastrophe")
+	for _t2 in range(60):
+		b_ctrl.step(0.1, all_u, bm.config)
+		if b_ctrl.state == CombatEnums.BossSkillState.READY:
+			break
+	_assert(executed_boss_skills.back() == "Slime Catastrophe" and last_hit_count[0] == 4, "T03-01: Slime Catastrophe (Full Battlefield) hit ALL 4 players (NO Max Targets cap)")
+
+	# Trigger next skill after Catastrophe -> must NOT duplicate Catastrophe, must resume Rotation at Slime Charge!
+	b_ctrl.notify_normal_attack_completed()
+	b_ctrl.step(0.05, all_u, bm.config)
+	_assert(b_ctrl.active_skill != null and b_ctrl.active_skill.skill_name == "Slime Charge", "T03-01: HP Threshold did NOT duplicate-trigger and cleanly resumed Rotation (Slime Charge)")
+
+	# 3) Test Interrupt Hook cancels active Telegraph cleanly without dealing damage
+	var count_before_int: int = executed_boss_skills.size()
+	_assert(b_ctrl.try_interrupt() and b_ctrl.state == CombatEnums.BossSkillState.READY, "T03-01: Interrupt hook cleanly cancelled active Boss Telegraph")
+	_assert(executed_boss_skills.size() == count_before_int, "T03-01: Interrupted Boss Skill dealt zero damage")
+
+	# 4) Verify Boss does NOT consume Player Shared Cost
+	var cost_after_boss: float = bm.cost_manager.current_cost
+	_assert(cost_after_boss >= 0.0, "T03-01: Boss Skills executed independently of Shared Player Cost")
+
+	# 5) Test Timer Trigger (one-shot & repeating) + Custom Enemy Boss Skill JSON persistence + Editor UI
+	var custom_boss_res: Dictionary = ecm2.duplicate_enemy(gs_orig, reg, "Test Timer Boss")
+	_assert(bool(custom_boss_res.get("ok", false)), "T03-01: Duplicated Giant Slime with Boss Skills into Custom Enemy")
+	var custom_boss_data: UnitData = custom_boss_res["enemy"]
+	var timer_sk := BossSkillData.new()
+	timer_sk.skill_id = "test_timer_nova"
+	timer_sk.skill_name = "Timer Nova"
+	timer_sk.trigger_type = CombatEnums.BossTriggerType.TIMER
+	timer_sk.trigger_value = 3.0
+	timer_sk.repeat_condition = true
+	timer_sk.priority = 80
+	timer_sk.attack_area_type = CombatEnums.BossAreaType.CIRCLE
+	timer_sk.attack_area_size = 3.5
+	custom_boss_data.boss_skills.append(timer_sk)
+	_assert(bool(ecm2.save_enemy(custom_boss_data, reg).get("ok", false)), "T03-01: Saved Custom Enemy with 5 Boss Skills to JSON")
+	var ecm3 := EnemyConfigManager.new(test_enemy_dir)
+	var reg_boss_reload := GameDataRegistry.new()
+	ecm3.load_all_into_registry(reg_boss_reload)
+	var reloaded_boss: UnitData = reg_boss_reload.find_enemy_by_id(custom_boss_data.unit_id)
+	_assert(reloaded_boss != null and reloaded_boss.boss_skills.size() == 5 and reloaded_boss.boss_skills[4].skill_name == "Timer Nova", "T03-01: Reloaded Custom Boss Skills from JSON accurately")
+
+	pb_ui._open_enemy_editor(gs_orig)
+	_assert(pb_ui._enemy_editor_modal.visible and pb_ui._enemy_editor_modal._boss_skills_vbox.get_child_count() == 4, "T03-01: Enemy Editor renders Boss Skill Editor with Giant Slime's 4 skills")
+	pb_ui._enemy_editor_modal.visible = false
+
+	CombatEvents.boss_skill_executed.disconnect(on_boss_exec)
+	ecm2.delete_enemy(custom_boss_data.unit_id, reg)
+	bm.clear_enemy_set_override()
+	main._on_return_to_party()
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

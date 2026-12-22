@@ -17,6 +17,7 @@ var _alive: bool = true
 var status_manager: StatusEffectManager
 var shield_manager: ShieldManager
 var ai: CombatAIController
+var boss_skill_controller: BossSkillController = null
 var battle_manager: Node
 
 # 2D Visual nodes
@@ -65,6 +66,11 @@ func initialize(p_data: UnitData, p_faction: CombatEnums.Faction, p_slot_index: 
 	shield_manager = ShieldManager.new(self)
 	ai = CombatAIController.new(self)
 	ai.reset(p_entry_delay)
+	if unit_data != null and not unit_data.boss_skills.is_empty():
+		boss_skill_controller = BossSkillController.new()
+		boss_skill_controller.setup(self, battle_manager as BattleManager)
+	else:
+		boss_skill_controller = null
 
 	var hp_bonus := 0.0
 	if unit_data.enhanced_skill != null:
@@ -112,6 +118,8 @@ func step_simulation(battle_delta: float, all_units: Array, focus_target: Node2D
 	status_manager.step(battle_delta)
 	shield_manager.step(battle_delta)
 	_step_normal_attack_pipeline(battle_delta)
+	if boss_skill_controller != null:
+		boss_skill_controller.step(battle_delta, all_units, config)
 	ai.step(battle_delta, all_units, focus_target, config)
 
 	# Process pending ranged normal attack projectiles
@@ -140,6 +148,9 @@ func get_scaled_attack_timings() -> Dictionary:
 		"recovery": r * scale,
 		"cycle": cycle,
 	}
+
+func is_performing_boss_skill() -> bool:
+	return boss_skill_controller != null and boss_skill_controller.is_busy()
 
 func is_performing_normal_attack() -> bool:
 	return anim_state in [
@@ -239,6 +250,8 @@ func _step_normal_attack_pipeline(battle_delta: float) -> void:
 				_attack_phase_elapsed = 0.0
 				_attack_phase_duration = 0.0
 				anim_state = CombatEnums.UnitAnimState.IDLE
+				if boss_skill_controller != null:
+					boss_skill_controller.notify_normal_attack_completed()
 
 func _trigger_normal_attack_impact(target: Node2D) -> void:
 	if target == null or not is_instance_valid(target) or not target.is_alive() or battle_manager == null:
@@ -309,6 +322,8 @@ func _die(killer: Node) -> void:
 	shield_manager.clear_all()
 	_normal_proj_pending.clear()
 	cancel_normal_attack()
+	if boss_skill_controller != null:
+		boss_skill_controller.cancel_active(false)
 	is_casting_skill = false
 	is_in_skill_recovery = false
 	cast_progress = 0.0
@@ -327,6 +342,8 @@ func revive_unit(hp_ratio: float = 1.0) -> void:
 	shield_manager.clear_all()
 	_normal_proj_pending.clear()
 	cancel_normal_attack()
+	if boss_skill_controller != null:
+		boss_skill_controller.cancel_active(false)
 	is_casting_skill = false
 	is_in_skill_recovery = false
 	anim_state = CombatEnums.UnitAnimState.IDLE

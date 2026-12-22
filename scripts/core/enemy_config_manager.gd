@@ -88,6 +88,10 @@ static func apply_tier_defaults(u: UnitData, tier: CombatEnums.EnemyTier) -> voi
 
 func serialize_enemy(u: UnitData) -> Dictionary:
 	var interval: float = 1.0 / maxf(0.05, u.attack_speed)
+	var b_skills: Array[Dictionary] = []
+	for bs in u.boss_skills:
+		if bs != null:
+			b_skills.append(bs.to_dict())
 	return {
 		"schema_version": SCHEMA_VERSION,
 		"config_type": "CUSTOM" if u.is_custom_config else "ORIGINAL",
@@ -124,6 +128,7 @@ func serialize_enemy(u: UnitData) -> Dictionary:
 			"defense_type": int(u.defense_type),
 			"target_behavior": u.target_behavior,
 		},
+		"boss_skills": b_skills,
 	}
 
 func validate_enemy_dict(d: Dictionary, registry: GameDataRegistry, allow_original_id: bool = false) -> Array[String]:
@@ -209,6 +214,14 @@ func deserialize_to_enemy(d: Dictionary, registry: GameDataRegistry) -> Dictiona
 	u.attack_type = int(attr.get("attack_type", int(CombatEnums.AttackType.NONE))) as CombatEnums.AttackType
 	u.defense_type = int(attr.get("defense_type", int(CombatEnums.DefenseType.LIGHT))) as CombatEnums.DefenseType
 	u.target_behavior = str(attr.get("target_behavior", "NEAREST"))
+
+	var bs_arr: Array[BossSkillData] = []
+	var raw_bs = d.get("boss_skills", [])
+	if raw_bs is Array:
+		for item in raw_bs:
+			if item is Dictionary:
+				bs_arr.append(BossSkillData.from_dict(item as Dictionary))
+	u.boss_skills = bs_arr
 
 	return { "ok": true, "enemy": u, "errors": [] }
 

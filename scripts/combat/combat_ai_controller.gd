@@ -46,8 +46,8 @@ func step(battle_delta: float, all_units: Array, focus_target: Node2D, config: B
 	if _retarget_timer > 0.0:
 		_retarget_timer -= battle_delta
 
-	# Casting EX Skill or executing Normal Attack animation locks movement/retargeting
-	if state == CombatEnums.AIState.CAST_SKILL or unit.is_casting_skill:
+	# Casting EX Skill, Boss Skill, or executing Normal Attack animation locks movement/retargeting
+	if state == CombatEnums.AIState.CAST_SKILL or unit.is_casting_skill or unit.is_performing_boss_skill():
 		return
 	if unit.is_performing_normal_attack():
 		return

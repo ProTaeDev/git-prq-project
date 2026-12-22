@@ -53,6 +53,7 @@ extends Resource
 @export var basic_skill: SkillData
 @export var enhanced_skill: SkillData
 @export var sub_skill: SkillData
+@export var boss_skills: Array[BossSkillData] = [] ## Conditional Rotation Boss Skills (T03-01)
 
 func get_asset_character_id() -> String:
 	return base_character_id if not base_character_id.is_empty() else unit_id
@@ -105,6 +106,11 @@ func clone_unit_data() -> UnitData:
 	copy.basic_skill = _clone_skill(basic_skill)
 	copy.enhanced_skill = _clone_skill(enhanced_skill)
 	copy.sub_skill = _clone_skill(sub_skill)
+	var b_arr: Array[BossSkillData] = []
+	for bs in boss_skills:
+		if bs != null:
+			b_arr.append(bs.clone())
+	copy.boss_skills = b_arr
 	return copy
 
 static func _clone_skill(sk: SkillData) -> SkillData:

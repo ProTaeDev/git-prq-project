@@ -359,7 +359,77 @@ func _build_enemies() -> void:
 	giant_slime.enemy_tier = CombatEnums.EnemyTier.BOSS
 	giant_slime.visual_shape_id = "slime_boss"
 	giant_slime.collision_radius_px = 58.0
+	giant_slime.boss_skills = _build_giant_slime_boss_skills()
 	_register_original_enemy(giant_slime)
+
+## T03-01 Section 5 — Initial Boss (Giant Slime) 4 AoE Skills + Conditional Rotation
+func _build_giant_slime_boss_skills() -> Array[BossSkillData]:
+	var s1 := BossSkillData.new()
+	s1.skill_id = "boss_slime_slam"
+	s1.skill_name = "Slime Slam"
+	s1.trigger_type = CombatEnums.BossTriggerType.ROTATION
+	s1.priority = 10
+	s1.rotation_order = 1
+	s1.cast_time = 1.5
+	s1.recovery_time = 0.8
+	s1.damage_multiplier = 1.85
+	s1.attack_type = CombatEnums.AttackType.STRIKE
+	s1.target_selection = CombatEnums.BossTargetPolicy.SELF_AROUND
+	s1.attack_area_type = CombatEnums.BossAreaType.CIRCLE
+	s1.attack_area_size = 2.6
+	s1.normal_attacks_before = 1
+
+	var s2 := BossSkillData.new()
+	s2.skill_id = "boss_slime_charge"
+	s2.skill_name = "Slime Charge"
+	s2.trigger_type = CombatEnums.BossTriggerType.ROTATION
+	s2.priority = 10
+	s2.rotation_order = 2
+	s2.cast_time = 1.7
+	s2.recovery_time = 0.9
+	s2.damage_multiplier = 2.10
+	s2.attack_type = CombatEnums.AttackType.STRIKE
+	s2.target_selection = CombatEnums.BossTargetPolicy.PRIMARY_TARGET
+	s2.attack_area_type = CombatEnums.BossAreaType.LINE
+	s2.attack_area_size = 5.5
+	s2.attack_area_width = 1.25
+	s2.normal_attacks_before = 1
+
+	var s3 := BossSkillData.new()
+	s3.skill_id = "boss_acid_rain"
+	s3.skill_name = "Acid Rain"
+	s3.trigger_type = CombatEnums.BossTriggerType.ROTATION
+	s3.priority = 10
+	s3.rotation_order = 3
+	s3.cast_time = 1.8
+	s3.recovery_time = 0.8
+	s3.damage_multiplier = 1.65
+	s3.attack_type = CombatEnums.AttackType.MAGIC
+	s3.target_selection = CombatEnums.BossTargetPolicy.BACKLINE_PRIORITY
+	s3.attack_area_type = CombatEnums.BossAreaType.MULTI_CIRCLE
+	s3.attack_area_size = 1.35
+	s3.multi_circle_count = 3
+	s3.normal_attacks_before = 1
+
+	var s4 := BossSkillData.new()
+	s4.skill_id = "boss_slime_catastrophe"
+	s4.skill_name = "Slime Catastrophe"
+	s4.trigger_type = CombatEnums.BossTriggerType.HP_THRESHOLD
+	s4.trigger_value = 0.50 # Triggers once at <= 50% HP, interrupts Rotation by Priority, then resumes!
+	s4.priority = 100
+	s4.rotation_order = 99
+	s4.cast_time = 2.6
+	s4.recovery_time = 1.2
+	s4.damage_multiplier = 2.60
+	s4.attack_type = CombatEnums.AttackType.MAGIC
+	s4.target_selection = CombatEnums.BossTargetPolicy.ALL_OPPONENTS
+	s4.attack_area_type = CombatEnums.BossAreaType.FULL_BATTLEFIELD
+	s4.attack_area_size = 10.0
+	s4.repeat_condition = false
+	s4.interruptible = true
+	s4.normal_attacks_before = 0
+
+	return [s1, s2, s3, s4]
 
 func _register_original_enemy(e: UnitData) -> void:
 	e.base_character_id = e.unit_id

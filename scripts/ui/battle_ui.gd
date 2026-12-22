@@ -84,6 +84,11 @@ var _dbg_col_btn: Button
 var _dbg_stats_btn: Button
 var _show_enemy_stats_debug: bool = false
 
+# T03-01 Boss Skill Warning Cast Bar
+var _boss_cast_panel: PanelContainer
+var _boss_cast_lbl: Label
+var _boss_cast_bar: ProgressBar
+
 func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> void:
 	battle_manager = p_battle_manager
 	battlefield = p_battlefield
@@ -107,6 +112,10 @@ func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> voi
 	CombatEvents.pve_stage_started.connect(_on_pve_stage_started)
 	CombatEvents.wave_started.connect(_on_wave_started)
 	CombatEvents.wave_transition_started.connect(_on_wave_transition_started)
+	CombatEvents.boss_skill_telegraph_started.connect(_on_boss_telegraph_started)
+	CombatEvents.boss_skill_telegraph_updated.connect(_on_boss_telegraph_updated)
+	CombatEvents.boss_skill_executed.connect(_on_boss_skill_done)
+	CombatEvents.boss_skill_cancelled.connect(_on_boss_skill_cancelled)
 
 func set_pve_debug_overlay(ov: PveDebugOverlay) -> void:
 	_pve_debug_overlay = ov
@@ -754,6 +763,8 @@ func show_for_battle(stage: StageData) -> void:
 	_cutin_panel.visible = false
 	if _wave_banner_panel != null:
 		_wave_banner_panel.visible = false
+	if _boss_cast_panel != null:
+		_boss_cast_panel.visible = false
 	_wave_banner_timer = 0.0
 	_stage_label.text = "PvP — Competitive AI Match" if (battle_manager.party_setup != null and battle_manager.party_setup.pvp_mode) else ("%s — %s" % [stage.stage_id, stage.stage_name] if stage else "Battle")
 	_enemy_cost_panel.visible = battle_manager.is_competitive_enemy_active()
@@ -1357,6 +1368,57 @@ func _build_pve_wave_hud() -> void:
 	_wave_banner_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
 	_wave_banner_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_wave_banner_panel.add_child(_wave_banner_lbl)
+
+	# T03-01 Boss Telegraph Warning Bar
+	_boss_cast_panel = PanelContainer.new()
+	_boss_cast_panel.anchor_left = 0.28
+	_boss_cast_panel.anchor_right = 0.72
+	_boss_cast_panel.offset_top = 148
+	_boss_cast_panel.offset_bottom = 196
+	_boss_cast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_cast_panel.visible = false
+	var bcst := StyleBoxFlat.new()
+	bcst.bg_color = Color(0.24, 0.08, 0.11, 0.94)
+	bcst.set_border_width_all(2)
+	bcst.border_color = Color("#FF595E")
+	bcst.set_corner_radius_all(8)
+	bcst.set_content_margin_all(6)
+	_boss_cast_panel.add_theme_stylebox_override("panel", bcst)
+	add_child(_boss_cast_panel)
+
+	var bcv := VBoxContainer.new(); bcv.add_theme_constant_override("separation", 3); bcv.mouse_filter = Control.MOUSE_FILTER_IGNORE; _boss_cast_panel.add_child(bcv)
+	_boss_cast_lbl = Label.new()
+	_boss_cast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_cast_lbl.add_theme_font_size_override("font_size", 13)
+	_boss_cast_lbl.add_theme_color_override("font_color", Color("#FFD166"))
+	_boss_cast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bcv.add_child(_boss_cast_lbl)
+	_boss_cast_bar = ProgressBar.new()
+	_boss_cast_bar.max_value = 1.0
+	_boss_cast_bar.show_percentage = false
+	_boss_cast_bar.custom_minimum_size = Vector2(0, 10)
+	_boss_cast_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bcv.add_child(_boss_cast_bar)
+
+func _on_boss_telegraph_started(boss: Node, telegraph: Dictionary) -> void:
+	if _boss_cast_panel == null:
+		return
+	var bname: String = str(boss.unit_data.display_name) if (boss != null and "unit_data" in boss and boss.unit_data != null) else "BOSS"
+	_boss_cast_lbl.text = "⚠ %s — %s" % [bname.to_upper(), str(telegraph.get("skill_name", "BOSS SKILL")).to_upper()]
+	_boss_cast_bar.value = 0.0
+	_boss_cast_panel.visible = true
+
+func _on_boss_telegraph_updated(_boss: Node, telegraph: Dictionary) -> void:
+	if _boss_cast_bar != null:
+		_boss_cast_bar.value = clampf(float(telegraph.get("progress", 0.0)), 0.0, 1.0)
+
+func _on_boss_skill_done(_boss: Node, _sk: BossSkillData, _hits: Array, _dmg: float) -> void:
+	if _boss_cast_panel != null:
+		_boss_cast_panel.visible = false
+
+func _on_boss_skill_cancelled(_boss: Node, _sk: BossSkillData, _interrupted: bool) -> void:
+	if _boss_cast_panel != null:
+		_boss_cast_panel.visible = false
 
 func _on_pve_stage_started(stage_name: String, total_waves: int, single_wave_mode: bool) -> void:
 	var suffix := " [Wave Debug]" if single_wave_mode else (" (%d Waves)" % total_waves)

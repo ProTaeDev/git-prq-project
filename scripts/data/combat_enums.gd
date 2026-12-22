@@ -93,6 +93,34 @@ enum HPMode {
 	INFINITE,
 }
 
+## Boss Skill Trigger Types (T03-01; extension point for future GAUGE / ENEMY_COUNT / STATUS / PHASE)
+enum BossTriggerType {
+	ROTATION,
+	HP_THRESHOLD,
+	TIMER,
+}
+
+enum BossAreaType {
+	CIRCLE,
+	LINE,
+	MULTI_CIRCLE,
+	FULL_BATTLEFIELD,
+}
+
+enum BossTargetPolicy {
+	SELF_AROUND,
+	PRIMARY_TARGET,
+	BACKLINE_PRIORITY,
+	ALL_OPPONENTS,
+}
+
+enum BossSkillState {
+	READY,
+	TELEGRAPH,
+	EXECUTION,
+	RECOVERY,
+}
+
 enum SkillCategory {
 	EX,
 	BASIC,
@@ -293,3 +321,26 @@ static func score_metric_name(m: ScoreMetric) -> String:
 		ScoreMetric.ENEMY_KILLS: return "Enemy Kills"
 		ScoreMetric.TOTAL_DAMAGE: return "Total Damage"
 		_: return "Clear Time"
+
+static func boss_trigger_name(t: BossTriggerType) -> String:
+	match t:
+		BossTriggerType.ROTATION: return "Rotation"
+		BossTriggerType.HP_THRESHOLD: return "HP Threshold"
+		BossTriggerType.TIMER: return "Timer"
+		_: return "Rotation"
+
+static func boss_area_name(a: BossAreaType) -> String:
+	match a:
+		BossAreaType.CIRCLE: return "Circle"
+		BossAreaType.LINE: return "Line"
+		BossAreaType.MULTI_CIRCLE: return "Multi Circle"
+		BossAreaType.FULL_BATTLEFIELD: return "Full Battlefield"
+		_: return "Circle"
+
+static func boss_target_policy_name(p: BossTargetPolicy) -> String:
+	match p:
+		BossTargetPolicy.SELF_AROUND: return "Around Boss"
+		BossTargetPolicy.PRIMARY_TARGET: return "Primary Target"
+		BossTargetPolicy.BACKLINE_PRIORITY: return "Backline Priority"
+		BossTargetPolicy.ALL_OPPONENTS: return "All Opponents"
+		_: return "Around Boss"

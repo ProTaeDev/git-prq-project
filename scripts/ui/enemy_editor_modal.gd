@@ -47,6 +47,8 @@ var _def_opt: OptionButton
 var _target_opt: OptionButton
 var _ranged_chk: CheckBox
 var _num_fields: Dictionary = {}
+var _boss_skills_vbox: VBoxContainer
+var _add_boss_skill_btn: Button
 
 # Sub-dialogs
 var _delete_overlay: Control
@@ -430,6 +432,23 @@ func _build_ui() -> void:
 	_ranged_chk.toggled.connect(func(_on: bool): _mark_unsaved())
 	at_grid.add_child(_ranged_chk)
 
+	# --- BOSS SKILLS & CONDITIONAL ROTATION (T03-01) ---
+	var bs_hdr_row := HBoxContainer.new()
+	form_vbox.add_child(bs_hdr_row)
+	var bs_hdr := Label.new()
+	bs_hdr.text = "Boss Skills & Conditional Rotation (T03-01)"
+	bs_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bs_hdr.add_theme_font_size_override("font_size", 13)
+	bs_hdr.add_theme_color_override("font_color", Color("#F5C249"))
+	bs_hdr_row.add_child(bs_hdr)
+	_add_boss_skill_btn = _make_action_btn("+ Add Boss Skill", Color("#25966B"), _on_add_boss_skill)
+	_add_boss_skill_btn.custom_minimum_size = Vector2(126, 26)
+	bs_hdr_row.add_child(_add_boss_skill_btn)
+
+	_boss_skills_vbox = VBoxContainer.new()
+	_boss_skills_vbox.add_theme_constant_override("separation", 6)
+	form_vbox.add_child(_boss_skills_vbox)
+
 	_status_lbl = Label.new()
 	_status_lbl.add_theme_font_size_override("font_size", 11)
 	_status_lbl.add_theme_color_override("font_color", Color("#67D6A3"))
@@ -548,6 +567,126 @@ func _populate_form() -> void:
 	_set_num("projectile_speed", "%.1f" % u.projectile_speed, editable)
 	_set_num("attack_windup_time", "%.2f" % u.attack_windup_time, editable)
 	_set_num("attack_recovery_time", "%.2f" % u.attack_recovery_time, editable)
+	if _add_boss_skill_btn != null:
+		_add_boss_skill_btn.disabled = not editable
+	_rebuild_boss_skills_list()
+
+func _on_add_boss_skill() -> void:
+	if _working_enemy == null or not _working_enemy.is_custom_config:
+		return
+	var sk := BossSkillData.new()
+	var n := _working_enemy.boss_skills.size() + 1
+	sk.skill_id = "boss_skill_%02d" % n
+	sk.skill_name = "Boss Skill %d" % n
+	sk.rotation_order = n
+	_working_enemy.boss_skills.append(sk)
+	_mark_unsaved()
+	_rebuild_boss_skills_list()
+
+func _rebuild_boss_skills_list() -> void:
+	if _boss_skills_vbox == null or _working_enemy == null:
+		return
+	for c in _boss_skills_vbox.get_children():
+		_boss_skills_vbox.remove_child(c)
+		c.queue_free()
+	var editable: bool = _working_enemy.is_custom_config
+	var skills: Array[BossSkillData] = _working_enemy.boss_skills
+	if skills.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "No Boss Skills configured (standard enemy uses Normal Attack only)."
+		empty_l.add_theme_font_size_override("font_size", 11)
+		empty_l.add_theme_color_override("font_color", Color("#9B95AB"))
+		_boss_skills_vbox.add_child(empty_l)
+		return
+
+	for idx in range(skills.size()):
+		var sk: BossSkillData = skills[idx]
+		var s_idx := idx
+		var card := _make_sub_panel(Color(0.16, 0.13, 0.22, 0.96), Color("#6E4B64"))
+		_boss_skills_vbox.add_child(card)
+		var cv := VBoxContainer.new(); cv.add_theme_constant_override("separation", 4); card.add_child(cv)
+
+		# Row 1: Enabled, Name, ID, Reorder, Duplicate, Remove
+		var r1 := HBoxContainer.new(); r1.add_theme_constant_override("separation", 6); cv.add_child(r1)
+		var en_chk := CheckBox.new(); en_chk.button_pressed = sk.enabled; en_chk.disabled = not editable
+		en_chk.toggled.connect(func(on: bool): skills[s_idx].enabled = on; _mark_unsaved()); r1.add_child(en_chk)
+		var name_in := LineEdit.new(); name_in.text = sk.skill_name; name_in.custom_minimum_size = Vector2(150, 24); name_in.editable = editable
+		name_in.text_changed.connect(func(v: String): skills[s_idx].skill_name = v; _mark_unsaved()); r1.add_child(name_in)
+		var id_in := LineEdit.new(); id_in.text = sk.skill_id; id_in.custom_minimum_size = Vector2(126, 24); id_in.editable = editable
+		id_in.text_changed.connect(func(v: String): skills[s_idx].skill_id = v.strip_edges(); _mark_unsaved()); r1.add_child(id_in)
+		var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; r1.add_child(sp)
+		if editable:
+			var up_b := Button.new(); up_b.text = "▲"; up_b.custom_minimum_size = Vector2(24, 22); up_b.disabled = (idx == 0)
+			up_b.pressed.connect(func():
+				var tmp := skills[s_idx]; skills[s_idx] = skills[s_idx - 1]; skills[s_idx - 1] = tmp
+				for k in range(skills.size()): skills[k].rotation_order = k + 1
+				_mark_unsaved(); _rebuild_boss_skills_list()
+			); r1.add_child(up_b)
+			var dn_b := Button.new(); dn_b.text = "▼"; dn_b.custom_minimum_size = Vector2(24, 22); dn_b.disabled = (idx == skills.size() - 1)
+			dn_b.pressed.connect(func():
+				var tmp := skills[s_idx]; skills[s_idx] = skills[s_idx + 1]; skills[s_idx + 1] = tmp
+				for k in range(skills.size()): skills[k].rotation_order = k + 1
+				_mark_unsaved(); _rebuild_boss_skills_list()
+			); r1.add_child(dn_b)
+			var dup_b := Button.new(); dup_b.text = "+Copy"; dup_b.custom_minimum_size = Vector2(46, 22); dup_b.add_theme_font_size_override("font_size", 10)
+			dup_b.pressed.connect(func():
+				var cp := skills[s_idx].clone()
+				cp.skill_id = "%s_copy_%d" % [cp.skill_id, skills.size() + 1]
+				cp.skill_name = "%s (Copy)" % cp.skill_name
+				skills.insert(s_idx + 1, cp)
+				_mark_unsaved(); _rebuild_boss_skills_list()
+			); r1.add_child(dup_b)
+			var rm_b := Button.new(); rm_b.text = "✕"; rm_b.custom_minimum_size = Vector2(24, 22)
+			rm_b.pressed.connect(func():
+				skills.remove_at(s_idx); _mark_unsaved(); _rebuild_boss_skills_list()
+			); r1.add_child(rm_b)
+
+		# Row 2: Trigger Type, Trigger Value, Priority, Area Type, Target Policy
+		var r2 := HBoxContainer.new(); r2.add_theme_constant_override("separation", 6); cv.add_child(r2)
+		var tr_opt := OptionButton.new(); tr_opt.custom_minimum_size = Vector2(106, 24)
+		for tt in [CombatEnums.BossTriggerType.ROTATION, CombatEnums.BossTriggerType.HP_THRESHOLD, CombatEnums.BossTriggerType.TIMER]:
+			tr_opt.add_item(CombatEnums.boss_trigger_name(tt), int(tt))
+		tr_opt.select(maxi(0, tr_opt.get_item_index(int(sk.trigger_type)))); tr_opt.disabled = not editable
+		tr_opt.item_selected.connect(func(s: int): skills[s_idx].trigger_type = tr_opt.get_item_id(s) as CombatEnums.BossTriggerType; _mark_unsaved()); r2.add_child(tr_opt)
+
+		r2.add_child(_make_field_label("Val:"))
+		var tv_in := LineEdit.new(); tv_in.text = "%.2f" % sk.trigger_value; tv_in.custom_minimum_size = Vector2(48, 24); tv_in.editable = editable
+		tv_in.text_changed.connect(func(v: String): if v.is_valid_float(): skills[s_idx].trigger_value = float(v); _mark_unsaved()); r2.add_child(tv_in)
+
+		r2.add_child(_make_field_label("Prio:"))
+		var pr_in := LineEdit.new(); pr_in.text = str(sk.priority); pr_in.custom_minimum_size = Vector2(40, 24); pr_in.editable = editable
+		pr_in.text_changed.connect(func(v: String): if v.is_valid_int(): skills[s_idx].priority = int(v); _mark_unsaved()); r2.add_child(pr_in)
+
+		var ar_opt := OptionButton.new(); ar_opt.custom_minimum_size = Vector2(118, 24)
+		for at in [CombatEnums.BossAreaType.CIRCLE, CombatEnums.BossAreaType.LINE, CombatEnums.BossAreaType.MULTI_CIRCLE, CombatEnums.BossAreaType.FULL_BATTLEFIELD]:
+			ar_opt.add_item(CombatEnums.boss_area_name(at), int(at))
+		ar_opt.select(maxi(0, ar_opt.get_item_index(int(sk.attack_area_type)))); ar_opt.disabled = not editable
+		ar_opt.item_selected.connect(func(s: int): skills[s_idx].attack_area_type = ar_opt.get_item_id(s) as CombatEnums.BossAreaType; _mark_unsaved()); r2.add_child(ar_opt)
+
+		var tp_opt := OptionButton.new(); tp_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for tp in [CombatEnums.BossTargetPolicy.SELF_AROUND, CombatEnums.BossTargetPolicy.PRIMARY_TARGET, CombatEnums.BossTargetPolicy.BACKLINE_PRIORITY, CombatEnums.BossTargetPolicy.ALL_OPPONENTS]:
+			tp_opt.add_item(CombatEnums.boss_target_policy_name(tp), int(tp))
+		tp_opt.select(maxi(0, tp_opt.get_item_index(int(sk.target_selection)))); tp_opt.disabled = not editable
+		tp_opt.item_selected.connect(func(s: int): skills[s_idx].target_selection = tp_opt.get_item_id(s) as CombatEnums.BossTargetPolicy; _mark_unsaved()); r2.add_child(tp_opt)
+
+		# Row 3: Cast, Recov, Mult, Size, Repeat, Interruptible
+		var r3 := HBoxContainer.new(); r3.add_theme_constant_override("separation", 6); cv.add_child(r3)
+		r3.add_child(_make_field_label("Cast:"))
+		var cs_in := LineEdit.new(); cs_in.text = "%.1f" % sk.cast_time; cs_in.custom_minimum_size = Vector2(42, 22); cs_in.editable = editable
+		cs_in.text_changed.connect(func(v: String): if v.is_valid_float(): skills[s_idx].cast_time = maxf(0.2, float(v)); _mark_unsaved()); r3.add_child(cs_in)
+		r3.add_child(_make_field_label("Rec:"))
+		var rc_in := LineEdit.new(); rc_in.text = "%.1f" % sk.recovery_time; rc_in.custom_minimum_size = Vector2(42, 22); rc_in.editable = editable
+		rc_in.text_changed.connect(func(v: String): if v.is_valid_float(): skills[s_idx].recovery_time = maxf(0.1, float(v)); _mark_unsaved()); r3.add_child(rc_in)
+		r3.add_child(_make_field_label("DmgX:"))
+		var dm_in := LineEdit.new(); dm_in.text = "%.2f" % sk.damage_multiplier; dm_in.custom_minimum_size = Vector2(46, 22); dm_in.editable = editable
+		dm_in.text_changed.connect(func(v: String): if v.is_valid_float(): skills[s_idx].damage_multiplier = maxf(0.0, float(v)); _mark_unsaved()); r3.add_child(dm_in)
+		r3.add_child(_make_field_label("Size:"))
+		var sz_in := LineEdit.new(); sz_in.text = "%.1f" % sk.attack_area_size; sz_in.custom_minimum_size = Vector2(44, 22); sz_in.editable = editable
+		sz_in.text_changed.connect(func(v: String): if v.is_valid_float(): skills[s_idx].attack_area_size = maxf(0.4, float(v)); _mark_unsaved()); r3.add_child(sz_in)
+		var rep_chk := CheckBox.new(); rep_chk.text = "Repeat"; rep_chk.button_pressed = sk.repeat_condition; rep_chk.disabled = not editable
+		rep_chk.toggled.connect(func(on: bool): skills[s_idx].repeat_condition = on; _mark_unsaved()); r3.add_child(rep_chk)
+		var int_chk := CheckBox.new(); int_chk.text = "Interruptible"; int_chk.button_pressed = sk.interruptible; int_chk.disabled = not editable
+		int_chk.toggled.connect(func(on: bool): skills[s_idx].interruptible = on; _mark_unsaved()); r3.add_child(int_chk)
 
 func _select_opt_by_id(opt: OptionButton, id_val: int) -> void:
 	var idx := opt.get_item_index(id_val)
