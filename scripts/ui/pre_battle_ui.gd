@@ -11,6 +11,7 @@ signal stage_changed(stage: StageData)
 signal mode_changed(game_mode: CombatEnums.GameMode)
 signal pvp_toggled(enabled: bool)
 signal party_updated()
+signal test_enemy_set_requested(set_dict: Dictionary)
 
 enum RoleFilter { ALL, COMBAT, SUPPORT }
 
@@ -20,6 +21,7 @@ var registry: GameDataRegistry
 var enemy_preset_manager: EnemyPresetManager
 var character_config_manager: CharacterConfigManager
 var enemy_config_manager: EnemyConfigManager
+var enemy_set_manager: EnemySetManager
 var roster: Array[UnitData] = []
 var stages: Array[StageData] = []
 
@@ -77,6 +79,8 @@ var _pending_delete_preset_id: String = ""
 var _char_editor_modal: CharacterEditorModal
 # Enemy Editor & Config Library Modal (T02-10)
 var _enemy_editor_modal: EnemyEditorModal
+# Enemy Set Library & Formation Preview Modal (T02-11)
+var _enemy_set_modal: EnemySetEditorModal
 
 func setup(
 	p_config: BattleConfig,
@@ -86,7 +90,8 @@ func setup(
 	p_registry: GameDataRegistry = null,
 	p_preset_manager: EnemyPresetManager = null,
 	p_char_config_manager: CharacterConfigManager = null,
-	p_enemy_config_manager: EnemyConfigManager = null
+	p_enemy_config_manager: EnemyConfigManager = null,
+	p_enemy_set_manager: EnemySetManager = null
 ) -> void:
 	config = p_config
 	party_setup = p_party_setup
@@ -94,6 +99,7 @@ func setup(
 	enemy_preset_manager = p_preset_manager if p_preset_manager != null else EnemyPresetManager.new()
 	character_config_manager = p_char_config_manager if p_char_config_manager != null else CharacterConfigManager.new()
 	enemy_config_manager = p_enemy_config_manager if p_enemy_config_manager != null else EnemyConfigManager.new()
+	enemy_set_manager = p_enemy_set_manager if p_enemy_set_manager != null else EnemySetManager.new()
 	roster = p_roster
 	stages = p_stages
 	_build_ui()
@@ -308,6 +314,18 @@ func _build_ui() -> void:
 	enemy_edit_btn.pressed.connect(func(): _open_enemy_editor(null))
 	tb_hbox.add_child(enemy_edit_btn)
 
+	var enemy_set_btn := Button.new()
+	enemy_set_btn.text = "Enemy Sets"
+	enemy_set_btn.custom_minimum_size = Vector2(96, 34)
+	var esb_st := StyleBoxFlat.new()
+	esb_st.bg_color = Color("#1F4D40")
+	esb_st.set_border_width_all(1)
+	esb_st.border_color = Color("#39A882")
+	esb_st.set_corner_radius_all(6)
+	enemy_set_btn.add_theme_stylebox_override("normal", esb_st)
+	enemy_set_btn.pressed.connect(func(): _open_enemy_set_editor(""))
+	tb_hbox.add_child(enemy_set_btn)
+
 	var presets_btn := Button.new()
 	presets_btn.text = "Presets"
 	presets_btn.custom_minimum_size = Vector2(72, 34)
@@ -450,8 +468,15 @@ func _build_ui() -> void:
 	_enemy_editor_modal = EnemyEditorModal.new()
 	_enemy_editor_modal.name = "EnemyEditorModal"
 	add_child(_enemy_editor_modal)
-	_enemy_editor_modal.setup(registry, enemy_config_manager)
+	_enemy_editor_modal.setup(registry, enemy_config_manager, enemy_set_manager)
 	_enemy_editor_modal.enemy_library_changed.connect(refresh_view)
+
+	_enemy_set_modal = EnemySetEditorModal.new()
+	_enemy_set_modal.name = "EnemySetEditorModal"
+	add_child(_enemy_set_modal)
+	_enemy_set_modal.setup(registry, enemy_set_manager, config)
+	_enemy_set_modal.enemy_set_library_changed.connect(refresh_view)
+	_enemy_set_modal.test_enemy_set_requested.connect(func(sd: Dictionary): test_enemy_set_requested.emit(sd))
 
 func _open_character_editor(unit: UnitData = null) -> void:
 	if _char_editor_modal != null:
@@ -460,6 +485,10 @@ func _open_character_editor(unit: UnitData = null) -> void:
 func _open_enemy_editor(enemy: UnitData = null) -> void:
 	if _enemy_editor_modal != null:
 		_enemy_editor_modal.open_for_enemy(enemy)
+
+func _open_enemy_set_editor(set_id: String = "") -> void:
+	if _enemy_set_modal != null:
+		_enemy_set_modal.open_for_set(set_id)
 
 func _make_surface_panel() -> PanelContainer:
 	var p := PanelContainer.new()

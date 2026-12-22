@@ -32,6 +32,9 @@ var enemy_support_units: Array[SupportUnit] = []
 var focus_target: CombatUnit = null
 var selected_card_index: int = -1
 var _active_skill_scene: Dictionary = {}
+## Optional PvE Enemy Set spawn override (T02-11; replaced/extended by PveEncounterController in T02-12)
+var _active_enemy_set_plan: Array[Dictionary] = []
+var _active_enemy_set_name: String = ""
 
 func setup(p_config: BattleConfig, p_matrix: DamageMatrixData, p_party_setup: PartySetupManager, p_units_container: Node2D) -> void:
 	config = p_config
@@ -50,6 +53,23 @@ func setup(p_config: BattleConfig, p_matrix: DamageMatrixData, p_party_setup: Pa
 
 	if not CombatEvents.unit_defeated.is_connected(_on_unit_defeated):
 		CombatEvents.unit_defeated.connect(_on_unit_defeated)
+
+func start_enemy_set_battle(set_dict: Dictionary, set_manager: EnemySetManager, registry: GameDataRegistry, stage: StageData = null) -> Dictionary:
+	if set_manager == null or registry == null:
+		return { "ok": false, "error": "Missing EnemySetManager or Registry." }
+	var plan := set_manager.resolve_spawn_plan(set_dict, registry, config)
+	if not bool(plan.get("ok", false)):
+		return { "ok": false, "errors": plan.get("errors", []) }
+	_active_enemy_set_plan.clear()
+	for sp in plan["spawns"]:
+		_active_enemy_set_plan.append(sp)
+	_active_enemy_set_name = str(set_dict.get("display_name", "Enemy Set"))
+	var started := start_battle(stage)
+	return { "ok": started, "spawned": enemy_combat_units.size() }
+
+func clear_enemy_set_override() -> void:
+	_active_enemy_set_plan.clear()
+	_active_enemy_set_name = ""
 
 func start_battle(stage: StageData) -> bool:
 	if party_setup.get_player_combat_count() <= 0:
@@ -150,6 +170,16 @@ func respawn_enemies() -> void:
 	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
 
 func _spawn_enemy_wave() -> void:
+	if not _active_enemy_set_plan.is_empty():
+		for idx in range(_active_enemy_set_plan.size()):
+			var sp: Dictionary = _active_enemy_set_plan[idx]
+			var edata: UnitData = (sp["unit_data"] as UnitData).clone_unit_data()
+			var spawn_pos: Vector2 = sp["pos"]
+			var delay: float = float(idx % 6) * 0.03
+			var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, idx, spawn_pos, delay)
+			enemy_combat_units.append(unit)
+		return
+
 	var e_total: int = party_setup.enemy_entries.size()
 	for idx in range(e_total):
 		var entry: PartySetupManager.EnemySpawnEntry = party_setup.enemy_entries[idx]
@@ -173,7 +203,7 @@ func _spawn_enemy_wave() -> void:
 		enemy_support_units.append(esup)
 
 func is_competitive_enemy_active() -> bool:
-	if party_setup == null:
+	if party_setup == null or not _active_enemy_set_plan.is_empty():
 		return false
 	return party_setup.pvp_mode or party_setup.enemy_ai_profile == "COMPETITIVE"
 

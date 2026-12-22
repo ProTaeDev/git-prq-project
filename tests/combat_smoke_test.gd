@@ -721,5 +721,114 @@ func _run_tests() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_enemy_dir.path_join("corrupt_enemy.json")))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_e_path))
 
+	# --- T02-11: Enemy Set Library & Spawn Configuration (Core Dev Tool on develop-2D) ---
+	var test_set_dir := "user://enemy_sets_smoke_test"
+	var esm1 := EnemySetManager.new(test_set_dir)
+	var stale_sdir := DirAccess.open(test_set_dir)
+	if stale_sdir != null:
+		stale_sdir.list_dir_begin()
+		var sfn2 := stale_sdir.get_next()
+		while not sfn2.is_empty():
+			if not stale_sdir.current_is_dir() and sfn2.to_lower().ends_with(".json"):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(test_set_dir.path_join(sfn2)))
+			sfn2 = stale_sdir.get_next()
+		stale_sdir.list_dir_end()
+
+	# 1) Built-in Enemy Sets match spec totals & tier breakdowns (15, 10, 7)
+	var s_swarm := esm1.get_set_by_id("set_slime_swarm")
+	var s_mixed := esm1.get_set_by_id("set_mixed_encounter")
+	var s_guard := esm1.get_set_by_id("set_giant_slime_guard")
+	var sum_swarm := esm1.get_set_summary(s_swarm, reg)
+	var sum_mixed := esm1.get_set_summary(s_mixed, reg)
+	var sum_guard := esm1.get_set_summary(s_guard, reg)
+	_assert(int(sum_swarm["total"]) == 15 and int(sum_swarm["small"]) == 15, "T02-11: Built-in Slime Swarm = 15 Small Slimes (10 Green + 5 Blue)")
+	_assert(int(sum_mixed["total"]) == 10 and int(sum_mixed["small"]) == 8 and int(sum_mixed["medium"]) == 2, "T02-11: Built-in Mixed Encounter = 8 Small + 2 Medium (Total 10)")
+	_assert(int(sum_guard["total"]) == 7 and int(sum_guard["boss"]) == 1 and int(sum_guard["small"]) == 6, "T02-11: Built-in Giant Slime Guard = 1 Boss + 6 Small (Total 7)")
+
+	# 2) Create / Edit Multi-Enemy Set with all 6 Spawn Formations + Persistence + Export/Import JSON
+	var cs_res: Dictionary = esm1.create_new_set("Mass 30 Slime Test", reg)
+	_assert(bool(cs_res.get("ok", false)), "T02-11: Created Custom Enemy Set cleanly")
+	var mass_set: Dictionary = cs_res["set"]
+	var mass_set_id: String = str(mass_set["set_id"])
+	mass_set["entries"] = [
+		EnemySetManager.make_entry("green_slime", 10, CombatEnums.SpawnFormation.CLUSTERED, "FRONT", 38.0),
+		EnemySetManager.make_entry("blue_slime", 10, CombatEnums.SpawnFormation.LINEAR, "MIDDLE", 38.0),
+		EnemySetManager.make_entry("green_slime", 5, CombatEnums.SpawnFormation.SPREAD, "BACK", 40.0),
+		EnemySetManager.make_entry("blue_slime", 3, CombatEnums.SpawnFormation.RANDOM, "TOP_FLANK", 40.0),
+		EnemySetManager.make_entry("orc", 1, CombatEnums.SpawnFormation.CENTER, "MIDDLE", 44.0),
+		EnemySetManager.make_entry("giant_slime", 1, CombatEnums.SpawnFormation.MANUAL, "BACK", 64.0, 9999.0, -500.0), # Out-of-bounds manual coords must clamp inside arena!
+	]
+	_assert(bool(esm1.save_set(mass_set, reg).get("ok", false)), "T02-11: Saved 30-Enemy multi-formation Enemy Set to JSON")
+
+	# Verify restart persistence & bounds clamping on all 30 spawns
+	var esm2 := EnemySetManager.new(test_set_dir)
+	esm2.load_all()
+	var reloaded_mass: Dictionary = esm2.get_set_by_id(mass_set_id)
+	_assert(not reloaded_mass.is_empty() and int(esm2.get_set_summary(reloaded_mass, reg)["total"]) == 30, "T02-11: 30-Enemy Set persisted across restart cleanly")
+	var plan30: Dictionary = esm2.resolve_spawn_plan(reloaded_mass, reg, reg.config)
+	_assert(bool(plan30.get("ok", false)) and (plan30["spawns"] as Array).size() == 30, "T02-11: Resolved all 30 spawn positions across all 6 formations")
+	var all_in_bounds := true
+	for sp in plan30["spawns"]:
+		var p2: Vector2 = sp["pos"]
+		if p2.x < reg.config.arena_min_x or p2.x > reg.config.arena_max_x or p2.y < reg.config.arena_min_y or p2.y > reg.config.arena_max_y:
+			all_in_bounds = false
+	_assert(all_in_bounds, "T02-11: All 30 spawn coordinates (including out-of-bounds Manual) clamped strictly inside Battlefield")
+
+	# 3) Reference-based Enemy Stats propagation (editing Enemy updates next battle automatically!)
+	var ref_e_res: Dictionary = ecm2.create_new_enemy("Live Sync Slime", CombatEnums.EnemyTier.SMALL, reg)
+	var ref_e: UnitData = ref_e_res["enemy"]
+	var ref_set_res: Dictionary = esm2.create_new_set("Live Sync Set", reg)
+	var ref_set: Dictionary = ref_set_res["set"]
+	ref_set["entries"] = [EnemySetManager.make_entry(ref_e.unit_id, 2, CombatEnums.SpawnFormation.CLUSTERED, "FRONT", 44.0)]
+	esm2.save_set(ref_set, reg)
+	# Verify Enemy Set reference check detects referencing set before Enemy delete!
+	var set_refs: Array[String] = esm2.find_sets_referencing_enemy(ref_e.unit_id)
+	_assert(set_refs.size() == 1 and set_refs[0] == "Live Sync Set", "T02-11: Enemy Delete Reference Checker detects Enemy Set referencing Custom Enemy")
+	# Mutate Enemy HP and confirm Enemy Set spawn plan immediately inherits latest HP!
+	ref_e.max_hp = 777.0
+	ecm2.save_enemy(ref_e, reg)
+	var live_plan: Dictionary = esm2.resolve_spawn_plan(esm2.get_set_by_id(str(ref_set["set_id"])), reg, reg.config)
+	_assert(is_equal_approx((live_plan["spawns"][0]["unit_data"] as UnitData).max_hp, 777.0), "T02-11: Editing Enemy Stats propagates automatically to Enemy Set on next battle")
+
+	# 4) Unresolved Enemy ID blocks battle with Validation Error (NO crash!)
+	var bad_set := {
+		"set_id": "bad_ref_set",
+		"display_name": "Broken Ref Set",
+		"entries": [EnemySetManager.make_entry("deleted_monster_404", 5)],
+	}
+	var bad_plan := esm2.resolve_spawn_plan(bad_set, reg, reg.config)
+	_assert(not bool(bad_plan.get("ok", true)) and not (bad_plan["errors"] as Array).is_empty(), "T02-11: Unresolved Enemy ID returns Validation Error and blocks Battle launch")
+
+	# 5) Export & Import Enemy Set JSON + Duplicate + Rename
+	var exp_set_path: String = test_set_dir.path_join("exports/mass30_export.json")
+	_assert(bool(esm2.export_set_json(reloaded_mass, reg, exp_set_path).get("ok", false)), "T02-11: Exported Enemy Set JSON cleanly")
+	var imp_set_res: Dictionary = esm2.import_set_json(exp_set_path, reg)
+	_assert(bool(imp_set_res.get("ok", false)) and str((imp_set_res["set"] as Dictionary)["set_id"]) != mass_set_id, "T02-11: Imported Enemy Set JSON into unique Custom Set ID cleanly")
+	var ren_set_res: Dictionary = esm2.rename_set(mass_set_id, "Renamed 30 Slime Set", reg)
+	_assert(bool(ren_set_res.get("ok", false)) and str((ren_set_res["set"] as Dictionary)["display_name"]) == "Renamed 30 Slime Set", "T02-11: Renamed Custom Enemy Set cleanly")
+
+	# 6) Spawn 30-Enemy Set in Battle Runtime & step 20 ticks (verify performance & zero impact on Competitive AI!)
+	ps.clear_player()
+	ps.add_player_unit(orig_naz)
+	var b30_res: Dictionary = bm.start_enemy_set_battle(reloaded_mass, esm2, reg, stage4)
+	await get_tree().process_frame
+	_assert(bool(b30_res.get("ok", false)) and bm.enemy_combat_units.size() == 30 and not bm.is_competitive_enemy_active(), "T02-11: Spawned 30-Enemy Set in Combat Runtime without altering Competitive AI slot rules")
+	var t_start_us: int = Time.get_ticks_usec()
+	for _t11 in range(20):
+		bm._process(0.05)
+	var elapsed_ms: float = float(Time.get_ticks_usec() - t_start_us) / 1000.0
+	_assert(bm.battle_state == CombatEnums.BattleState.RUNNING, "T02-11: 30-Enemy Set simulated 20 ticks smoothly (%.2f ms total)" % elapsed_ms)
+	bm.clear_enemy_set_override()
+
+	# 7) EnemySetEditorModal UI Open Check
+	pb_ui._open_enemy_set_editor("set_slime_swarm")
+	_assert(pb_ui._enemy_set_modal.visible and pb_ui._enemy_set_modal._save_btn.disabled, "T02-11: Enemy Set Editor opens Built-in Set in Read-Only mode with Preview")
+	pb_ui._enemy_set_modal.visible = false
+
+	# Cleanup T02-11 test files
+	_assert(esm2.delete_set(mass_set_id) and esm2.delete_set(str(ref_set["set_id"])) and esm2.delete_set(str((imp_set_res["set"] as Dictionary)["set_id"])), "T02-11: Deleted test Custom Enemy Sets cleanly")
+	ecm2.delete_enemy(ref_e.unit_id, reg)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_set_path))
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

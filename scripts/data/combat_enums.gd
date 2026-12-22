@@ -56,6 +56,15 @@ enum EnemyTier {
 	BOSS,
 }
 
+enum SpawnFormation {
+	CLUSTERED,
+	LINEAR,
+	SPREAD,
+	CENTER,
+	RANDOM,
+	MANUAL,
+}
+
 enum SkillCategory {
 	EX,
 	BASIC,
@@ -219,3 +228,13 @@ static func enemy_tier_color(t: EnemyTier) -> Color:
 		EnemyTier.MEDIUM: return Color("#E8B931")
 		EnemyTier.BOSS: return Color("#E85D75")
 		_: return Color("#E8B931")
+
+static func spawn_formation_name(f: SpawnFormation) -> String:
+	match f:
+		SpawnFormation.CLUSTERED: return "Clustered"
+		SpawnFormation.LINEAR: return "Linear"
+		SpawnFormation.SPREAD: return "Spread"
+		SpawnFormation.CENTER: return "Center"
+		SpawnFormation.RANDOM: return "Random"
+		SpawnFormation.MANUAL: return "Manual"
+		_: return "Clustered"

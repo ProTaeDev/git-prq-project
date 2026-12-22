@@ -8,6 +8,7 @@ var party_setup: PartySetupManager
 var enemy_preset_manager: EnemyPresetManager
 var character_config_manager: CharacterConfigManager
 var enemy_config_manager: EnemyConfigManager
+var enemy_set_manager: EnemySetManager
 var battlefield: Battlefield2D
 var battle_manager: BattleManager
 var targeting_visuals: SkillTargetingVisuals
@@ -29,6 +30,9 @@ func _ready() -> void:
 
 	enemy_config_manager = EnemyConfigManager.new()
 	enemy_config_manager.load_all_into_registry(registry)
+
+	enemy_set_manager = EnemySetManager.new()
+	enemy_set_manager.load_all()
 
 	party_setup = PartySetupManager.new(registry.config)
 	enemy_preset_manager = EnemyPresetManager.new()
@@ -79,7 +83,8 @@ func _ready() -> void:
 	ui_layer.add_child(pre_battle_ui)
 	pre_battle_ui.stage_changed.connect(_on_stage_selected)
 	pre_battle_ui.start_battle_requested.connect(_on_start_battle)
-	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager, enemy_config_manager)
+	pre_battle_ui.test_enemy_set_requested.connect(_on_test_enemy_set)
+	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager, enemy_config_manager, enemy_set_manager)
 
 func _on_stage_selected(stage: StageData) -> void:
 	_current_stage = stage
@@ -106,11 +111,27 @@ func _on_stage_selected(stage: StageData) -> void:
 
 func _on_start_battle(stage: StageData, _game_mode: CombatEnums.GameMode) -> void:
 	_current_stage = stage
+	battle_manager.clear_enemy_set_override()
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
 	pre_battle_ui.visible = false
 	battle_ui.show_for_battle(stage)
 	battle_manager.start_battle(stage)
+
+func _on_test_enemy_set(set_dict: Dictionary) -> void:
+	if party_setup.get_player_combat_count() <= 0:
+		for uid in ["nazuna", "kanna", "hitomi"]:
+			if registry.wildflowers_by_id.has(uid):
+				party_setup.add_player_unit(registry.wildflowers_by_id[uid])
+	vfx_controller.clear_all()
+	targeting_visuals.hide_all()
+	pre_battle_ui.visible = false
+	var res := battle_manager.start_enemy_set_battle(set_dict, enemy_set_manager, registry, _current_stage)
+	if bool(res.get("ok", false)):
+		battle_ui.show_for_battle(_current_stage)
+		battle_ui._stage_label.text = "Enemy Set Test — %s (%d)" % [str(set_dict.get("display_name", "Set")), int(res.get("spawned", 0))]
+	else:
+		pre_battle_ui.visible = true
 
 func _on_retry_battle() -> void:
 	if _current_stage != null:
@@ -129,6 +150,7 @@ func _on_bgm_seek_near_end() -> void:
 func _on_return_to_party() -> void:
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
+	battle_manager.clear_enemy_set_override()
 	battle_manager.stop_to_pre_battle()
 	battle_ui.visible = false
 	pre_battle_ui.visible = true
