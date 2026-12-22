@@ -631,5 +631,95 @@ func _run_tests() -> void:
 	_assert(ccm2.delete_config(custom_naz_id, reg) and ccm2.delete_config(imp_unit.unit_id, reg), "T02-08: Deleted test Custom Configs cleanly")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_orig_path))
 
+	# --- T02-10: Enemy Editor & Enemy Registry (Core Dev Tool on develop-2D) ---
+	var test_enemy_dir := "user://enemy_configs_smoke_test"
+	var ecm1 := EnemyConfigManager.new(test_enemy_dir)
+	var stale_edir := DirAccess.open(test_enemy_dir)
+	if stale_edir != null:
+		stale_edir.list_dir_begin()
+		var efn := stale_edir.get_next()
+		while not efn.is_empty():
+			if not stale_edir.current_is_dir() and efn.to_lower().ends_with(".json"):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(test_enemy_dir.path_join(efn)))
+			efn = stale_edir.get_next()
+		stale_edir.list_dir_end()
+
+	# 1) Initial 4 Test Enemies exist with exact Tiers & Collision Radii
+	var gs: UnitData = reg.find_enemy_by_id("green_slime")
+	var bs: UnitData = reg.find_enemy_by_id("blue_slime")
+	var orc_u: UnitData = reg.find_enemy_by_id("orc")
+	var giant: UnitData = reg.find_enemy_by_id("giant_slime")
+	_assert(gs != null and gs.enemy_tier == CombatEnums.EnemyTier.SMALL and is_equal_approx(gs.collision_radius_px, 18.0), "T02-10: Green Slime exists (Small tier, 18px radius)")
+	_assert(bs != null and bs.enemy_tier == CombatEnums.EnemyTier.SMALL and is_equal_approx(bs.collision_radius_px, 18.0), "T02-10: Blue Slime exists (Small tier, 18px radius)")
+	_assert(orc_u != null and orc_u.enemy_tier == CombatEnums.EnemyTier.MEDIUM and is_equal_approx(orc_u.collision_radius_px, 38.0), "T02-10: Orc exists (Medium tier, 38px radius)")
+	_assert(giant != null and giant.enemy_tier == CombatEnums.EnemyTier.BOSS and is_equal_approx(giant.collision_radius_px, 58.0), "T02-10: Giant Slime exists (Boss tier, 58px radius)")
+
+	# 2) Original Enemy Read-Only Protection
+	_assert(not bool(ecm1.save_enemy(gs, reg).get("ok", true)), "T02-10: Original Enemy is Read-Only and cannot be overwritten")
+	_assert(not ecm1.delete_enemy("green_slime", reg), "T02-10: Original Enemy cannot be deleted")
+
+	# 3) Create New Custom Enemy + Independent Visual Scale & Collision Radius + Rename + Duplicate
+	var cr_res: Dictionary = ecm1.create_new_enemy("Acid Slime", CombatEnums.EnemyTier.SMALL, reg)
+	_assert(bool(cr_res.get("ok", false)), "T02-10: Created new Custom Enemy cleanly")
+	var acid: UnitData = cr_res["enemy"]
+	var acid_id: String = acid.unit_id
+	acid.max_hp = 420.0
+	acid.atk = 36.0
+	acid.visual_scale = 0.85
+	acid.collision_radius_px = 24.0
+	_assert(bool(ecm1.save_enemy(acid, reg).get("ok", false)), "T02-10: Saved edited Custom Enemy Stats, Visual Scale & Collision Radius")
+	_assert(bool(ecm1.rename_enemy(acid_id, "Super Acid Slime", reg).get("ok", false)) and reg.find_enemy_by_id(acid_id).display_name == "Super Acid Slime", "T02-10: Renamed Custom Enemy cleanly")
+	var dup_e_res: Dictionary = ecm1.duplicate_enemy(gs, reg, "Elite Green Slime")
+	_assert(bool(dup_e_res.get("ok", false)), "T02-10: Duplicated Original Green Slime into Custom Enemy")
+	var dup_e: UnitData = dup_e_res["enemy"]
+	var dup_e_id: String = dup_e.unit_id
+
+	# 4) Persistence Across Restart + Corrupt JSON Resilience
+	reg.unregister_custom_enemy(acid_id)
+	reg.unregister_custom_enemy(dup_e_id)
+	var corrupt_ef := FileAccess.open(test_enemy_dir.path_join("corrupt_enemy.json"), FileAccess.WRITE)
+	corrupt_ef.store_string("{ bad enemy json")
+	corrupt_ef.close()
+	var ecm2 := EnemyConfigManager.new(test_enemy_dir)
+	var e_warns: Array[String] = ecm2.load_all_into_registry(reg)
+	_assert(not e_warns.is_empty() and reg.find_enemy_by_id(acid_id) != null and reg.find_enemy_by_id(dup_e_id) != null, "T02-10: Persisted Custom Enemies reloaded across restart while corrupt JSON skipped safely")
+	var reloaded_acid: UnitData = reg.find_enemy_by_id(acid_id)
+	_assert(is_equal_approx(reloaded_acid.max_hp, 420.0) and is_equal_approx(reloaded_acid.visual_scale, 0.85) and is_equal_approx(reloaded_acid.collision_radius_px, 24.0), "T02-10: Reloaded Custom Enemy preserved HP, Visual Scale & Collision Radius")
+
+	# 5) Export & Import JSON (Never Overwrites Original)
+	var exp_e_path: String = test_enemy_dir.path_join("exports/green_slime_export.json")
+	_assert(bool(ecm2.export_enemy_json(gs, reg, exp_e_path).get("ok", false)) and FileAccess.file_exists(exp_e_path), "T02-10: Exported Enemy JSON cleanly")
+	var imp_e_res: Dictionary = ecm2.import_enemy_json(exp_e_path, reg)
+	_assert(bool(imp_e_res.get("ok", false)), "T02-10: Imported Enemy JSON cleanly")
+	var imp_e: UnitData = imp_e_res["enemy"]
+	_assert(imp_e.is_custom_config and imp_e.unit_id != "green_slime", "T02-10: Importing Original Enemy JSON creates new Custom ID and never overwrites Original")
+
+	# 6) EnemyEditorModal UI Read-Only vs Editable check
+	pb_ui._open_enemy_editor(gs)
+	_assert(pb_ui._enemy_editor_modal.visible and pb_ui._enemy_editor_modal._save_btn.disabled and pb_ui._enemy_editor_modal._del_btn.disabled, "T02-10: Enemy Editor opens Original Enemy in Read-Only mode")
+	pb_ui._open_enemy_editor(reloaded_acid)
+	_assert(not pb_ui._enemy_editor_modal._save_btn.disabled and not pb_ui._enemy_editor_modal._del_btn.disabled, "T02-10: Enemy Editor opens Custom Enemy in Editable mode")
+	pb_ui._enemy_editor_modal.visible = false
+
+	# 7) Custom Enemy & Giant Slime Boss fight cleanly through Shared Combat Runtime
+	ps.clear_player()
+	ps.add_player_unit(orig_naz)
+	ps.clear_enemies()
+	ps.pvp_mode = false
+	ps.enemy_ai_profile = "UNIVERSAL"
+	ps.add_enemy_entry(reg.clone_as_enemy(reloaded_acid), PartySetupManager.SpawnLane.TOP)
+	ps.add_enemy_entry(reg.clone_as_enemy(giant), PartySetupManager.SpawnLane.BOT)
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+	_assert(bm.enemy_combat_units.size() == 2 and is_equal_approx(bm.enemy_combat_units[0].get_collision_radius(), 24.0) and is_equal_approx(bm.enemy_combat_units[1].get_collision_radius(), 58.0), "T02-10: Custom Enemy (24px) & Boss Giant Slime (58px) spawned cleanly in Combat Runtime")
+	for _t10 in range(10):
+		bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.RUNNING, "T02-10: Custom Enemies run combat simulation cleanly without errors")
+
+	# Cleanup T02-10 test files
+	_assert(ecm2.delete_enemy(acid_id, reg) and ecm2.delete_enemy(dup_e_id, reg) and ecm2.delete_enemy(imp_e.unit_id, reg), "T02-10: Cleaned up test Custom Enemies cleanly")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_enemy_dir.path_join("corrupt_enemy.json")))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_e_path))
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

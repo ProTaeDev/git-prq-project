@@ -255,6 +255,11 @@ func _trigger_normal_attack_impact(target: Node2D) -> void:
 	else:
 		_deliver_normal_attack_damage(target)
 
+func get_collision_radius() -> float:
+	if unit_data != null:
+		return unit_data.get_collision_radius(battle_manager.config if battle_manager != null else null)
+	return battle_manager.config.unit_collision_radius if (battle_manager != null and battle_manager.config != null) else 38.0
+
 func _deliver_normal_attack_damage(target: Node2D) -> void:
 	if target == null or not is_instance_valid(target) or not target.is_alive() or battle_manager == null:
 		return
@@ -406,6 +411,8 @@ func _build_visuals() -> void:
 	_weapon_pivot.facing_sign = _facing_sign
 	_weapon_pivot.position = Vector2(24.0 * _facing_sign * s, -39.0 * s)
 	_weapon_pivot.scale = Vector2.ONE * (1.50 * s)
+	var hide_weapon: bool = unit_data.visual_shape_id in ["slime_green", "slime_blue", "slime_boss"]
+	_weapon_pivot.visible = not hide_weapon
 	_body_pivot.add_child(_weapon_pivot)
 
 	animator = SpriteAnimator2D.new()
@@ -485,6 +492,52 @@ class _ChibiPlaceholder2D extends Node2D:
 
 	func _draw() -> void:
 		if unit_data == null:
+			return
+		var shape_id := unit_data.visual_shape_id
+		if shape_id == "slime_green" or shape_id == "slime_blue" or shape_id == "slime_boss":
+			var jelly := unit_data.primary_color
+			var rim := unit_data.secondary_color
+			var body_pts := PackedVector2Array([
+				Vector2(-20, 0), Vector2(-22, -10), Vector2(-17, -23),
+				Vector2(-8, -30), Vector2(0, -32), Vector2(8, -30),
+				Vector2(17, -23), Vector2(22, -10), Vector2(20, 0)
+			])
+			draw_colored_polygon(body_pts, Color(jelly.r, jelly.g, jelly.b, 0.88))
+			var outline_pts := body_pts.duplicate()
+			outline_pts.append(body_pts[0])
+			draw_polyline(outline_pts, rim, 2.2, true)
+			draw_circle(Vector2(-7.0 * facing_sign, -22.0), 4.0, Color(1, 1, 1, 0.45))
+			var ex := 6.0 * facing_sign
+			draw_circle(Vector2(ex - 4.5, -14.0), 2.6, Color("#1D1928"))
+			draw_circle(Vector2(ex + 4.5, -14.0), 2.6, Color("#1D1928"))
+			draw_circle(Vector2(ex - 5.2, -14.8), 0.9, Color.WHITE)
+			draw_circle(Vector2(ex + 3.8, -14.8), 0.9, Color.WHITE)
+			# Boss Crown on Giant Slime
+			if shape_id == "slime_boss" or unit_data.enemy_tier == CombatEnums.EnemyTier.BOSS:
+				var crown := PackedVector2Array([
+					Vector2(-10, -31), Vector2(-12, -41), Vector2(-4, -36),
+					Vector2(0, -44), Vector2(4, -36), Vector2(12, -41), Vector2(10, -31)
+				])
+				draw_colored_polygon(crown, Color("#F2C94C"))
+				var c_out := crown.duplicate()
+				c_out.append(crown[0])
+				draw_polyline(c_out, Color("#8C5E14"), 1.6, true)
+			return
+		elif shape_id == "orc":
+			var f_o := facing_sign
+			var skin := unit_data.primary_color
+			var armor := unit_data.secondary_color
+			# Legs & boots
+			draw_rect(Rect2(-12, -16, 8, 16), Color("#2D2520"))
+			draw_rect(Rect2(4, -16, 8, 16), Color("#2D2520"))
+			# Broad muscular torso + shoulder pads
+			draw_rect(Rect2(-16, -42, 32, 28), armor)
+			draw_circle(Vector2(-15, -36), 8.0, Color("#5A4B42"))
+			draw_circle(Vector2(15, -36), 8.0, Color("#5A4B42"))
+			# Head + tusks
+			draw_circle(Vector2(0, -52), 13.0, skin)
+			draw_circle(Vector2(5.0 * f_o, -54), 2.2, Color("#FF4A4A"))
+			draw_polygon(PackedVector2Array([Vector2(6.0 * f_o, -44), Vector2(9.0 * f_o, -49), Vector2(10.5 * f_o, -44)]), PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE]))
 			return
 		var f := facing_sign
 		var primary := unit_data.primary_color

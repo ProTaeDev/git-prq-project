@@ -50,6 +50,12 @@ enum DefenseType {
 	ARCANE,
 }
 
+enum EnemyTier {
+	SMALL,
+	MEDIUM,
+	BOSS,
+}
+
 enum SkillCategory {
 	EX,
 	BASIC,
@@ -192,3 +198,24 @@ static func unit_class_name(c: UnitClass) -> String:
 		UnitClass.HEALER: return "Healer"
 		UnitClass.BOSS: return "Boss"
 		_: return "Unit"
+
+static func enemy_tier_name(t: EnemyTier) -> String:
+	match t:
+		EnemyTier.SMALL: return "Small"
+		EnemyTier.MEDIUM: return "Medium"
+		EnemyTier.BOSS: return "Boss"
+		_: return "Medium"
+
+static func enemy_tier_symbol(t: EnemyTier) -> String:
+	match t:
+		EnemyTier.SMALL: return "●"
+		EnemyTier.MEDIUM: return "◉"
+		EnemyTier.BOSS: return "♛"
+		_: return "◉"
+
+static func enemy_tier_color(t: EnemyTier) -> Color:
+	match t:
+		EnemyTier.SMALL: return Color("#58D1A3")
+		EnemyTier.MEDIUM: return Color("#E8B931")
+		EnemyTier.BOSS: return Color("#E85D75")
+		_: return Color("#E8B931")

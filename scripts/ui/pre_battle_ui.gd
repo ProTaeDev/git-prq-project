@@ -19,6 +19,7 @@ var party_setup: PartySetupManager
 var registry: GameDataRegistry
 var enemy_preset_manager: EnemyPresetManager
 var character_config_manager: CharacterConfigManager
+var enemy_config_manager: EnemyConfigManager
 var roster: Array[UnitData] = []
 var stages: Array[StageData] = []
 
@@ -74,6 +75,8 @@ var _pending_delete_preset_id: String = ""
 
 # Playable Character Editor & Config Library Modal (T02-08)
 var _char_editor_modal: CharacterEditorModal
+# Enemy Editor & Config Library Modal (T02-10)
+var _enemy_editor_modal: EnemyEditorModal
 
 func setup(
 	p_config: BattleConfig,
@@ -82,13 +85,15 @@ func setup(
 	p_stages: Array[StageData],
 	p_registry: GameDataRegistry = null,
 	p_preset_manager: EnemyPresetManager = null,
-	p_char_config_manager: CharacterConfigManager = null
+	p_char_config_manager: CharacterConfigManager = null,
+	p_enemy_config_manager: EnemyConfigManager = null
 ) -> void:
 	config = p_config
 	party_setup = p_party_setup
 	registry = p_registry
 	enemy_preset_manager = p_preset_manager if p_preset_manager != null else EnemyPresetManager.new()
 	character_config_manager = p_char_config_manager if p_char_config_manager != null else CharacterConfigManager.new()
+	enemy_config_manager = p_enemy_config_manager if p_enemy_config_manager != null else EnemyConfigManager.new()
 	roster = p_roster
 	stages = p_stages
 	_build_ui()
@@ -291,6 +296,18 @@ func _build_ui() -> void:
 	char_edit_btn.pressed.connect(func(): _open_character_editor(null))
 	tb_hbox.add_child(char_edit_btn)
 
+	var enemy_edit_btn := Button.new()
+	enemy_edit_btn.text = "Enemy Editor"
+	enemy_edit_btn.custom_minimum_size = Vector2(106, 34)
+	var ee_st := StyleBoxFlat.new()
+	ee_st.bg_color = Color("#542C3D")
+	ee_st.set_border_width_all(1)
+	ee_st.border_color = Color("#D65A6E")
+	ee_st.set_corner_radius_all(6)
+	enemy_edit_btn.add_theme_stylebox_override("normal", ee_st)
+	enemy_edit_btn.pressed.connect(func(): _open_enemy_editor(null))
+	tb_hbox.add_child(enemy_edit_btn)
+
 	var presets_btn := Button.new()
 	presets_btn.text = "Presets"
 	presets_btn.custom_minimum_size = Vector2(72, 34)
@@ -430,9 +447,19 @@ func _build_ui() -> void:
 	_char_editor_modal.library_changed.connect(refresh_view)
 	_char_editor_modal.character_applied.connect(func(_u: UnitData): refresh_view())
 
+	_enemy_editor_modal = EnemyEditorModal.new()
+	_enemy_editor_modal.name = "EnemyEditorModal"
+	add_child(_enemy_editor_modal)
+	_enemy_editor_modal.setup(registry, enemy_config_manager)
+	_enemy_editor_modal.enemy_library_changed.connect(refresh_view)
+
 func _open_character_editor(unit: UnitData = null) -> void:
 	if _char_editor_modal != null:
 		_char_editor_modal.open_for_character(unit)
+
+func _open_enemy_editor(enemy: UnitData = null) -> void:
+	if _enemy_editor_modal != null:
+		_enemy_editor_modal.open_for_enemy(enemy)
 
 func _make_surface_panel() -> PanelContainer:
 	var p := PanelContainer.new()

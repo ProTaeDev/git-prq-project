@@ -49,8 +49,13 @@ static func apply_idle_separation(unit: Node2D, battle_delta: float, all_units: 
 	next_pos.y = clampf(next_pos.y, config.arena_min_y, config.arena_max_y)
 	unit.global_position = next_pos
 
+static func _get_unit_radius(u: Node, config: BattleConfig) -> float:
+	if u != null and u.has_method("get_collision_radius"):
+		return float(u.get_collision_radius())
+	return config.unit_collision_radius if config != null else 38.0
+
 static func compute_separation(unit: Node2D, move_dir: Vector2, all_units: Array, config: BattleConfig) -> Vector2:
-	var min_sep: float = config.unit_collision_radius * 1.95
+	var r_self: float = _get_unit_radius(unit, config)
 	var push := Vector2.ZERO
 	var pos: Vector2 = unit.global_position
 
@@ -58,6 +63,7 @@ static func compute_separation(unit: Node2D, move_dir: Vector2, all_units: Array
 		if other == null or other == unit or not is_instance_valid(other) or not other.is_alive():
 			continue
 		var other2d: Node2D = other
+		var min_sep: float = (r_self + _get_unit_radius(other2d, config)) * 0.98
 		var diff: Vector2 = pos - other2d.global_position
 		var d: float = diff.length()
 		if d < min_sep:

@@ -21,6 +21,10 @@ extends Resource
 @export var primary_color: Color = Color("#25966B")
 @export var secondary_color: Color = Color("#F0F1ED")
 @export var visual_scale: float = 1.0
+@export var visual_shape_id: String = "" ## Placeholder visual preset ("", "chibi", "slime_green", "slime_blue", "slime_boss", "orc")
+@export var collision_radius_px: float = -1.0 ## <= 0 uses BattleConfig.unit_collision_radius (38px)
+@export var enemy_tier: CombatEnums.EnemyTier = CombatEnums.EnemyTier.MEDIUM
+@export var target_behavior: String = "NEAREST" ## Active Universal AI targeting policy
 @export var sprite_frames_dir: String = "" ## Optional folder containing frame PNGs or SpriteFrames (M2D-04)
 @export var ex_cutin_texture_path: String = "" ## Optional anime bust/cut-in PNG for Short EX Skill Scene
 @export var ex_voice_path: String = "" ## Optional EX Skill voice line (.wav / .ogg)
@@ -53,6 +57,11 @@ extends Resource
 func get_asset_character_id() -> String:
 	return base_character_id if not base_character_id.is_empty() else unit_id
 
+func get_collision_radius(config: BattleConfig) -> float:
+	if collision_radius_px > 0.0:
+		return collision_radius_px
+	return config.unit_collision_radius if config != null else 38.0
+
 ## Deep-clones UnitData including independent SkillData and StatusEffectData instances
 ## so editing a Custom Config never mutates Original Character Data or another Custom Config.
 func clone_unit_data() -> UnitData:
@@ -72,6 +81,10 @@ func clone_unit_data() -> UnitData:
 	copy.primary_color = primary_color
 	copy.secondary_color = secondary_color
 	copy.visual_scale = visual_scale
+	copy.visual_shape_id = visual_shape_id
+	copy.collision_radius_px = collision_radius_px
+	copy.enemy_tier = enemy_tier
+	copy.target_behavior = target_behavior
 	copy.sprite_frames_dir = sprite_frames_dir
 	copy.ex_cutin_texture_path = ex_cutin_texture_path
 	copy.ex_voice_path = ex_voice_path

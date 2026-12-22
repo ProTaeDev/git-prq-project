@@ -9,7 +9,10 @@ var wildflowers: Array[UnitData] = []
 var wildflowers_by_id: Dictionary = {}
 var custom_characters: Array[UnitData] = []
 var custom_by_id: Dictionary = {}
+var original_enemies: Array[UnitData] = []
 var enemies_by_id: Dictionary = {}
+var custom_enemies: Array[UnitData] = []
+var custom_enemies_by_id: Dictionary = {}
 var stages: Array[StageData] = []
 
 func initialize() -> void:
@@ -280,36 +283,126 @@ func get_all_playable_characters() -> Array[UnitData]:
 	return all
 
 func _build_enemies() -> void:
-	enemies_by_id["thug_light"] = _make_enemy(
+	original_enemies.clear()
+	enemies_by_id.clear()
+	_register_original_enemy(_make_enemy(
 		"thug_light", "Street Thug", CombatEnums.UnitClass.FIGHTER, CombatEnums.CombatPosition.FRONT,
 		CombatEnums.AttackType.SLASH, CombatEnums.DefenseType.LIGHT,
 		1100.0, 72.0, 0.9, 1.75, 1.1, false, Color("#B8505E")
-	)
-	enemies_by_id["thug_archer"] = _make_enemy(
+	))
+	_register_original_enemy(_make_enemy(
 		"thug_archer", "Crossbow Punk", CombatEnums.UnitClass.ARCHER, CombatEnums.CombatPosition.BACK,
 		CombatEnums.AttackType.PIERCE, CombatEnums.DefenseType.MEDIUM,
 		1050.0, 78.0, 0.85, 1.55, 4.4, true, Color("#C47348")
-	)
-	enemies_by_id["heavy_guardian"] = _make_enemy(
+	))
+	_register_original_enemy(_make_enemy(
 		"heavy_guardian", "Iron Guardian", CombatEnums.UnitClass.GUARDIAN, CombatEnums.CombatPosition.FRONT,
 		CombatEnums.AttackType.STRIKE, CombatEnums.DefenseType.HEAVY,
 		2600.0, 82.0, 0.72, 1.45, 1.15, false, Color("#6D7385"), 1.12
-	)
-	enemies_by_id["backline_sniper"] = _make_enemy(
+	))
+	_register_original_enemy(_make_enemy(
 		"backline_sniper", "Backline Sniper", CombatEnums.UnitClass.ARCHER, CombatEnums.CombatPosition.BACK,
 		CombatEnums.AttackType.PIERCE, CombatEnums.DefenseType.MEDIUM,
 		1150.0, 120.0, 0.78, 1.45, 5.2, true, Color("#D65A31")
-	)
-	enemies_by_id["shadow_assassin"] = _make_enemy(
+	))
+	_register_original_enemy(_make_enemy(
 		"shadow_assassin", "Shadow Raider", CombatEnums.UnitClass.ASSASSIN, CombatEnums.CombatPosition.MIDDLE,
 		CombatEnums.AttackType.SLASH, CombatEnums.DefenseType.LIGHT,
 		1350.0, 112.0, 1.15, 2.20, 1.1, false, Color("#6A4C93")
-	)
-	enemies_by_id["arcane_caster"] = _make_enemy(
+	))
+	_register_original_enemy(_make_enemy(
 		"arcane_caster", "Arcane Acolyte", CombatEnums.UnitClass.MAGE, CombatEnums.CombatPosition.BACK,
 		CombatEnums.AttackType.MAGIC, CombatEnums.DefenseType.ARCANE,
 		1300.0, 105.0, 0.80, 1.5, 4.5, true, Color("#564787")
+	))
+
+	# T02-10 Initial Test Enemies (Experimental Defaults — editable via Duplicate in Enemy Editor)
+	var green_slime := _make_enemy(
+		"green_slime", "Green Slime", CombatEnums.UnitClass.FIGHTER, CombatEnums.CombatPosition.FRONT,
+		CombatEnums.AttackType.NONE, CombatEnums.DefenseType.LIGHT,
+		240.0, 20.0, 0.90, 1.90, 0.85, false, Color("#4EC98B"), 0.56
 	)
+	green_slime.secondary_color = Color("#D8FFF0")
+	green_slime.enemy_tier = CombatEnums.EnemyTier.SMALL
+	green_slime.visual_shape_id = "slime_green"
+	green_slime.collision_radius_px = 18.0
+	_register_original_enemy(green_slime)
+
+	var blue_slime := _make_enemy(
+		"blue_slime", "Blue Slime", CombatEnums.UnitClass.FIGHTER, CombatEnums.CombatPosition.FRONT,
+		CombatEnums.AttackType.MAGIC, CombatEnums.DefenseType.ARCANE,
+		280.0, 24.0, 0.95, 2.00, 1.00, false, Color("#4B9CE2"), 0.56
+	)
+	blue_slime.secondary_color = Color("#D6F0FF")
+	blue_slime.enemy_tier = CombatEnums.EnemyTier.SMALL
+	blue_slime.visual_shape_id = "slime_blue"
+	blue_slime.collision_radius_px = 18.0
+	_register_original_enemy(blue_slime)
+
+	var orc := _make_enemy(
+		"orc", "Orc", CombatEnums.UnitClass.FIGHTER, CombatEnums.CombatPosition.FRONT,
+		CombatEnums.AttackType.STRIKE, CombatEnums.DefenseType.MEDIUM,
+		1350.0, 88.0, 0.82, 1.65, 1.15, false, Color("#6E8F4E"), 1.06
+	)
+	orc.secondary_color = Color("#4B3F35")
+	orc.enemy_tier = CombatEnums.EnemyTier.MEDIUM
+	orc.visual_shape_id = "orc"
+	orc.collision_radius_px = 38.0
+	_register_original_enemy(orc)
+
+	var giant_slime := _make_enemy(
+		"giant_slime", "Giant Slime", CombatEnums.UnitClass.BOSS, CombatEnums.CombatPosition.FRONT,
+		CombatEnums.AttackType.STRIKE, CombatEnums.DefenseType.HEAVY,
+		5400.0, 125.0, 0.70, 1.25, 1.45, false, Color("#2EAD7D"), 1.55
+	)
+	giant_slime.secondary_color = Color("#B8FFE4")
+	giant_slime.enemy_tier = CombatEnums.EnemyTier.BOSS
+	giant_slime.visual_shape_id = "slime_boss"
+	giant_slime.collision_radius_px = 58.0
+	_register_original_enemy(giant_slime)
+
+func _register_original_enemy(e: UnitData) -> void:
+	e.base_character_id = e.unit_id
+	e.is_custom_config = false
+	original_enemies.append(e)
+	enemies_by_id[e.unit_id] = e
+
+func is_original_enemy_id(enemy_id: String) -> bool:
+	return enemies_by_id.has(enemy_id)
+
+func register_custom_enemy(u: UnitData) -> bool:
+	if u == null or u.unit_id.is_empty() or is_original_enemy_id(u.unit_id) or is_original_character_id(u.unit_id):
+		return false
+	u.is_custom_config = true
+	u.faction = CombatEnums.Faction.ENEMY
+	if custom_enemies_by_id.has(u.unit_id):
+		for i in range(custom_enemies.size()):
+			if custom_enemies[i].unit_id == u.unit_id:
+				custom_enemies[i] = u
+				break
+	else:
+		custom_enemies.append(u)
+	custom_enemies_by_id[u.unit_id] = u
+	return true
+
+func unregister_custom_enemy(enemy_id: String) -> void:
+	custom_enemies_by_id.erase(enemy_id)
+	for i in range(custom_enemies.size() - 1, -1, -1):
+		if custom_enemies[i].unit_id == enemy_id:
+			custom_enemies.remove_at(i)
+
+func get_all_enemies() -> Array[UnitData]:
+	var all: Array[UnitData] = []
+	all.append_array(original_enemies)
+	all.append_array(custom_enemies)
+	return all
+
+func find_enemy_by_id(enemy_id: String) -> UnitData:
+	if enemies_by_id.has(enemy_id):
+		return enemies_by_id[enemy_id]
+	if custom_enemies_by_id.has(enemy_id):
+		return custom_enemies_by_id[enemy_id]
+	return null
 
 func _make_enemy(
 	id: String, dname: String, uclass: CombatEnums.UnitClass, cpos: CombatEnums.CombatPosition,
@@ -392,15 +485,17 @@ func clone_as_enemy(template: UnitData) -> UnitData:
 	copy.faction = CombatEnums.Faction.ENEMY
 	return copy
 
-## Returns all selectable enemy templates: Original Wildflowers, Custom Characters, and standard Enemies.
+## Returns all selectable enemy templates: Original Wildflowers, Custom Characters, Original Enemies, and Custom Enemies.
 func get_enemy_template_catalog() -> Array[UnitData]:
 	var catalog: Array[UnitData] = []
 	for wf in wildflowers:
 		catalog.append(wf)
 	for cu in custom_characters:
 		catalog.append(cu)
-	for e in enemies_by_id.values():
+	for e in original_enemies:
 		catalog.append(e)
+	for ce in custom_enemies:
+		catalog.append(ce)
 	return catalog
 
 ## Looks up a canonical Character/Custom/Enemy UnitData template by ID across all pools.
@@ -411,6 +506,8 @@ func find_template_by_id(character_id: String) -> UnitData:
 		return custom_by_id[character_id]
 	if enemies_by_id.has(character_id):
 		return enemies_by_id[character_id]
+	if custom_enemies_by_id.has(character_id):
+		return custom_enemies_by_id[character_id]
 	return null
 
 ## Builds a default Competitive PvP Wildflowers opponent squad (4 Combat + 1 Support Hitomi).

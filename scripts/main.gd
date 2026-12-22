@@ -7,6 +7,7 @@ var registry: GameDataRegistry
 var party_setup: PartySetupManager
 var enemy_preset_manager: EnemyPresetManager
 var character_config_manager: CharacterConfigManager
+var enemy_config_manager: EnemyConfigManager
 var battlefield: Battlefield2D
 var battle_manager: BattleManager
 var targeting_visuals: SkillTargetingVisuals
@@ -25,6 +26,9 @@ func _ready() -> void:
 
 	character_config_manager = CharacterConfigManager.new()
 	character_config_manager.load_all_into_registry(registry)
+
+	enemy_config_manager = EnemyConfigManager.new()
+	enemy_config_manager.load_all_into_registry(registry)
 
 	party_setup = PartySetupManager.new(registry.config)
 	enemy_preset_manager = EnemyPresetManager.new()
@@ -75,7 +79,7 @@ func _ready() -> void:
 	ui_layer.add_child(pre_battle_ui)
 	pre_battle_ui.stage_changed.connect(_on_stage_selected)
 	pre_battle_ui.start_battle_requested.connect(_on_start_battle)
-	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager)
+	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager, enemy_config_manager)
 
 func _on_stage_selected(stage: StageData) -> void:
 	_current_stage = stage
