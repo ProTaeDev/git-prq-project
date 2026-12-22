@@ -39,6 +39,21 @@ static func default_carry_over() -> Dictionary:
 		"wave_transition_delay": 1.5,
 	}
 
+static func make_spawn_group(
+	group_name: String,
+	enemy_set_id: String,
+	spawn_delay: float = 0.0,
+	quantity_override: int = 0,
+	spawn_zone_override: String = ""
+) -> Dictionary:
+	return {
+		"group_name": group_name,
+		"enemy_set_id": enemy_set_id,
+		"spawn_delay": maxf(0.0, spawn_delay),
+		"quantity_override": maxi(0, quantity_override),
+		"spawn_zone_override": spawn_zone_override,
+	}
+
 static func make_wave(
 	wave_number: int,
 	wave_name: String,
@@ -47,7 +62,9 @@ static func make_wave(
 	spawn_delay: float = 0.0,
 	transition_delay: float = 1.5,
 	block_width: float = 1200.0,
-	encounter_trigger_offset: float = 280.0
+	encounter_trigger_offset: float = 280.0,
+	spawn_mode: String = "SPAWN_ALL",
+	spawn_groups: Array = []
 ) -> Dictionary:
 	return {
 		"wave_number": wave_number,
@@ -58,6 +75,8 @@ static func make_wave(
 		"transition_delay": maxf(0.0, transition_delay),
 		"block_width": maxf(960.0, block_width),
 		"encounter_trigger_offset": maxf(120.0, encounter_trigger_offset),
+		"spawn_mode": spawn_mode,
+		"spawn_groups": spawn_groups.duplicate(true),
 	}
 
 ## Computes cumulative Continuous Battlefield Block layout from individual Block Widths & Block Spacing (T03-02).
@@ -176,6 +195,66 @@ func _build_builtin_stages() -> void:
 	builtin_stages.append(slime_invasion)
 	builtin_by_id["test_slime_invasion_01"] = slime_invasion
 
+	# T03-03 — EXP Farm: Slime Invasion (Single Extended Battle Block + Delayed Spawn Groups — 20 Slimes)
+	var exp_slime_20 := {
+		"schema_version": SCHEMA_VERSION,
+		"config_type": "ORIGINAL",
+		"stage_id": "exp_slime_invasion_01",
+		"stage_name": "EXP Farm — Slime Invasion (20)",
+		"stage_type": int(CombatEnums.StageType.EXP_FARM),
+		"clear_condition": int(CombatEnums.ClearCondition.DEFEAT_ALL),
+		"score_metric": int(CombatEnums.ScoreMetric.CLEAR_TIME),
+		"reward_type": int(CombatEnums.RewardType.EXP),
+		"use_continuous_blocks": false,
+		"block_spacing": 0.0,
+		"party_travel_speed": 2.3,
+		"description": "EXP Farm (Single Extended Block): 20 Slimes arriving in 2 Delayed Spawn Groups. Tests AoE EX Skills, Survivability & Extended Arena.",
+		"battlefield_ref": "arena_2d_extended",
+		"player_spawn_x": -620.0,
+		"enemy_spawn_zones": ["FRONT", "MIDDLE", "BACK"],
+		"battle_duration": 150.0,
+		"carry_over": default_carry_over(),
+		"reward_preview": { "base_exp": 1200, "exp_per_enemy": 60, "currency_name": "EXP" },
+		"waves": [
+			make_wave(1, "Slime Invasion Surge", "set_slime_swarm", "STAGE_START", 0.0, 0.0, 1850.0, 260.0, "DELAYED_GROUPS", [
+				make_spawn_group("Vanguard Swarm (10)", "set_slime_swarm", 0.0, 10, "FRONT"),
+				make_spawn_group("Reinforcement Swarm (10)", "set_slime_swarm", 4.5, 10, "BACK"),
+			]),
+		],
+	}
+	builtin_stages.append(exp_slime_20)
+	builtin_by_id["exp_slime_invasion_01"] = exp_slime_20
+
+	# T03-03 — EXP Farm: Slime Swarm Surge (30 Slimes — Sequential Groups Stress & AoE Test)
+	var exp_slime_30 := {
+		"schema_version": SCHEMA_VERSION,
+		"config_type": "ORIGINAL",
+		"stage_id": "exp_slime_invasion_swarm_30",
+		"stage_name": "EXP Farm — Slime Swarm (30)",
+		"stage_type": int(CombatEnums.StageType.EXP_FARM),
+		"clear_condition": int(CombatEnums.ClearCondition.DEFEAT_ALL),
+		"score_metric": int(CombatEnums.ScoreMetric.CLEAR_TIME),
+		"reward_type": int(CombatEnums.RewardType.EXP),
+		"use_continuous_blocks": false,
+		"block_spacing": 0.0,
+		"party_travel_speed": 2.3,
+		"description": "EXP Farm (Single Extended Block): 30 Slimes in 2 Sequential Spawn Groups (15 -> 15). High-density AoE & Swarm performance benchmark.",
+		"battlefield_ref": "arena_2d_extended",
+		"player_spawn_x": -660.0,
+		"enemy_spawn_zones": ["FRONT", "MIDDLE", "BACK"],
+		"battle_duration": 180.0,
+		"carry_over": default_carry_over(),
+		"reward_preview": { "base_exp": 2000, "exp_per_enemy": 80, "currency_name": "EXP" },
+		"waves": [
+			make_wave(1, "30-Slime Swarm", "set_slime_swarm", "STAGE_START", 0.0, 0.0, 1950.0, 260.0, "SEQUENTIAL_GROUPS", [
+				make_spawn_group("First Swarm (15)", "set_slime_swarm", 0.0, 15, ""),
+				make_spawn_group("Second Swarm (15)", "set_slime_swarm", 0.8, 15, ""),
+			]),
+		],
+	}
+	builtin_stages.append(exp_slime_30)
+	builtin_by_id["exp_slime_invasion_swarm_30"] = exp_slime_30
+
 func is_builtin_stage_id(stage_id: String) -> bool:
 	return builtin_by_id.has(stage_id)
 
@@ -235,6 +314,25 @@ func validate_stage(stage_dict: Dictionary, set_manager: EnemySetManager, regist
 			errs.append("Wave #%d is malformed." % (i + 1))
 			continue
 		var w: Dictionary = wv
+		var s_groups: Array = w.get("spawn_groups", []) if (w.get("spawn_groups", null) is Array) else []
+		if not s_groups.is_empty():
+			for gi in range(s_groups.size()):
+				var g_v = s_groups[gi]
+				if not (g_v is Dictionary):
+					errs.append("Wave %d Group %d is malformed." % [i + 1, gi + 1])
+					continue
+				var g_sid: String = str((g_v as Dictionary).get("enemy_set_id", "")).strip_edges()
+				if g_sid.is_empty():
+					errs.append("Wave %d Group %d is missing enemy_set_id." % [i + 1, gi + 1])
+				elif set_manager != null:
+					var ges: Dictionary = set_manager.get_set_by_id(g_sid)
+					if ges.is_empty():
+						errs.append("Wave %d Group %d: Unresolved Enemy Set ID '%s'." % [i + 1, gi + 1, g_sid])
+					elif registry != null:
+						var g_errs := set_manager.validate_set(ges, registry, true)
+						for ge in g_errs:
+							errs.append("Wave %d Group %d (%s): %s" % [i + 1, gi + 1, g_sid, ge])
+			continue
 		var es_id: String = str(w.get("enemy_set_id", "")).strip_edges()
 		if es_id.is_empty():
 			errs.append("Wave %d is missing enemy_set_id." % (i + 1))
@@ -258,7 +356,30 @@ func get_stage_summary(stage_dict: Dictionary, set_manager: EnemySetManager, reg
 	for wv in waves:
 		if not (wv is Dictionary):
 			continue
-		var es_id: String = str((wv as Dictionary).get("enemy_set_id", ""))
+		var wd: Dictionary = wv
+		var s_groups: Array = wd.get("spawn_groups", []) if (wd.get("spawn_groups", null) is Array) else []
+		if not s_groups.is_empty() and set_manager != null:
+			for gv in s_groups:
+				if not (gv is Dictionary):
+					continue
+				var gd: Dictionary = gv
+				var ges: Dictionary = set_manager.get_set_by_id(str(gd.get("enemy_set_id", "")))
+				if not ges.is_empty():
+					var gs := set_manager.get_set_summary(ges, registry)
+					var q_ovr: int = int(gd.get("quantity_override", 0))
+					if q_ovr > 0:
+						total += q_ovr
+						var base_t: int = maxi(1, int(gs["total"]))
+						small += int(round(float(gs["small"]) * float(q_ovr) / float(base_t)))
+						medium += int(round(float(gs["medium"]) * float(q_ovr) / float(base_t)))
+						boss += int(round(float(gs["boss"]) * float(q_ovr) / float(base_t)))
+					else:
+						total += int(gs["total"])
+						small += int(gs["small"])
+						medium += int(gs["medium"])
+						boss += int(gs["boss"])
+			continue
+		var es_id: String = str(wd.get("enemy_set_id", ""))
 		if set_manager != null:
 			var es: Dictionary = set_manager.get_set_by_id(es_id)
 			if not es.is_empty():

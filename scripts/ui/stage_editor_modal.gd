@@ -450,6 +450,48 @@ func _rebuild_waves_list() -> void:
 				waves[w_idx]["transition_delay"] = maxf(0.0, float(v.strip_edges())); _mark_unsaved()
 		); r2.add_child(td_in)
 
+		# Row 3 (T03-03): Spawn Groups inside Block (SPAWN_ALL / SEQUENTIAL_GROUPS / DELAYED_GROUPS)
+		var r3 := HBoxContainer.new(); r3.add_theme_constant_override("separation", 6); cv.add_child(r3)
+		r3.add_child(_lbl("Spawn Mode:"))
+		var sm_opt := OptionButton.new(); sm_opt.custom_minimum_size = Vector2(146, 22); sm_opt.disabled = not editable
+		var smodes: Array[String] = ["SPAWN_ALL", "SEQUENTIAL_GROUPS", "DELAYED_GROUPS"]
+		var cur_sm: String = str(w.get("spawn_mode", "SPAWN_ALL"))
+		for smi in range(smodes.size()):
+			sm_opt.add_item(smodes[smi], smi)
+			if smodes[smi] == cur_sm:
+				sm_opt.select(smi)
+		sm_opt.item_selected.connect(func(sel_sm: int):
+			waves[w_idx]["spawn_mode"] = smodes[sel_sm]; _mark_unsaved()
+		); r3.add_child(sm_opt)
+		var sgroups: Array = w.get("spawn_groups", []) if (w.get("spawn_groups", null) is Array) else []
+		var g_lbl := _lbl("Groups: %d" % sgroups.size()); r3.add_child(g_lbl)
+		if editable:
+			var add_g_b := Button.new(); add_g_b.text = "+ Spawn Group"; add_g_b.custom_minimum_size = Vector2(98, 22); add_g_b.add_theme_font_size_override("font_size", 10)
+			add_g_b.pressed.connect(func():
+				if not (waves[w_idx].get("spawn_groups", null) is Array):
+					waves[w_idx]["spawn_groups"] = []
+				var arr_g: Array = waves[w_idx]["spawn_groups"]
+				arr_g.append(StageConfigManager.make_spawn_group("Group %d" % (arr_g.size() + 1), cur_sid if not cur_sid.is_empty() else "set_slime_swarm", float(arr_g.size()) * 3.0, 10, ""))
+				_mark_unsaved(); _rebuild_waves_list(); _refresh_summary()
+			); r3.add_child(add_g_b)
+		for gi in range(sgroups.size()):
+			var gd: Dictionary = sgroups[gi]
+			var g_idx := gi
+			var gr := HBoxContainer.new(); gr.add_theme_constant_override("separation", 6); cv.add_child(gr)
+			gr.add_child(_lbl("  ↳ G%d:" % (gi + 1)))
+			var gn_in := LineEdit.new(); gn_in.text = str(gd.get("group_name", "Group %d" % (gi + 1))); gn_in.custom_minimum_size = Vector2(130, 22); gn_in.editable = editable
+			gn_in.text_changed.connect(func(v: String): sgroups[g_idx]["group_name"] = v; _mark_unsaved()); gr.add_child(gn_in)
+			gr.add_child(_lbl("Set: %s" % str(gd.get("enemy_set_id", ""))))
+			gr.add_child(_lbl("Qty:"))
+			var gq_in := LineEdit.new(); gq_in.text = "%d" % int(gd.get("quantity_override", 0)); gq_in.custom_minimum_size = Vector2(38, 22); gq_in.editable = editable
+			gq_in.text_changed.connect(func(v: String): if v.strip_edges().is_valid_int(): sgroups[g_idx]["quantity_override"] = maxi(0, int(v.strip_edges())); _mark_unsaved(); _refresh_summary()); gr.add_child(gq_in)
+			gr.add_child(_lbl("Delay(s):"))
+			var gd_in := LineEdit.new(); gd_in.text = "%.1f" % float(gd.get("spawn_delay", 0.0)); gd_in.custom_minimum_size = Vector2(40, 22); gd_in.editable = editable
+			gd_in.text_changed.connect(func(v: String): if v.strip_edges().is_valid_float(): sgroups[g_idx]["spawn_delay"] = maxf(0.0, float(v.strip_edges())); _mark_unsaved()); gr.add_child(gd_in)
+			if editable:
+				var g_rm := Button.new(); g_rm.text = "✕"; g_rm.custom_minimum_size = Vector2(22, 22)
+				g_rm.pressed.connect(func(): sgroups.remove_at(g_idx); _mark_unsaved(); _rebuild_waves_list(); _refresh_summary()); gr.add_child(g_rm)
+
 func _refresh_library_list() -> void:
 	for c in _lib_list_vbox.get_children():
 		c.queue_free()

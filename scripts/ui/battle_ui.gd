@@ -1299,7 +1299,30 @@ func _on_battle_ended(victory: bool, reason: String) -> void:
 	_result_title.text = "VICTORY" if victory else "DEFEAT"
 	_result_title.add_theme_color_override("font_color", Color("#25966B") if victory else Color("#E05A5A"))
 	var clear_s: float = battle_manager.battle_timer.elapsed if (battle_manager != null and battle_manager.battle_timer != null) else 0.0
-	_result_reason.text = "%s\nStage Clear Time: %.2fs" % [reason, clear_s]
+	var lines: Array[String] = [reason]
+	if battle_manager != null and battle_manager.stats_tracker != null:
+		var st: CombatStatsTracker = battle_manager.stats_tracker
+		var alive_p: int = battle_manager._count_alive_combat_units(CombatEnums.Faction.PLAYER)
+		var total_p: int = battle_manager.player_combat_units.size()
+		lines.append("Clear Time: %.2fs  |  Enemies Defeated: %d  |  Surviving Party: %d / %d" % [clear_s, st.total_enemies_defeated, alive_p, total_p])
+		lines.append("Total Damage: %.0f  (Normal: %.0f  |  EX: %.0f)" % [st.total_player_damage, st.normal_attack_damage, st.ex_skill_damage])
+		var brk := st.get_sorted_character_breakdown()
+		if not brk.is_empty():
+			var c_parts: Array[String] = []
+			for row in brk:
+				c_parts.append("%s: %.0f" % [str(row["name"]), float(row["total"])])
+			lines.append("Damage / Char: " + "  •  ".join(c_parts))
+		if battle_manager.pve_controller != null and battle_manager.pve_controller.active:
+			var scfg: Dictionary = battle_manager.pve_controller.stage_config
+			var stype: int = int(scfg.get("stage_type", 0))
+			if stype == int(CombatEnums.StageType.EXP_FARM):
+				var exp_r := CombatStatsTracker.compute_exp_reward_preview(scfg, victory, st.total_enemies_defeated)
+				lines.append("EXP Reward Preview: +%d EXP  (Clear +%d + %d Slimes × %d)" % [
+					int(exp_r["total_exp"]), int(exp_r["clear_bonus"]), st.total_enemies_defeated, int(exp_r["exp_per_enemy"])
+				])
+	else:
+		lines.append("Stage Clear Time: %.2fs" % clear_s)
+	_result_reason.text = "\n".join(lines)
 
 func _build_pve_wave_hud() -> void:
 	# Compact Sub-bar below Top Bar: Wave X/Y + Remaining Enemies + Clear Time + Dev Test Debug Toggles

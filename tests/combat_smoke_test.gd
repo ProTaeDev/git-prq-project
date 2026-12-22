@@ -1148,5 +1148,57 @@ func _run_tests() -> void:
 	bm.clear_enemy_set_override()
 	main._on_return_to_party()
 
+	# --- T03-03: EXP Farm — Slime Invasion (Single Extended Block + Spawn Groups + Results & EXP Preview) ---
+	var exp_st: Dictionary = scm2.get_stage_by_id("exp_slime_invasion_01")
+	_assert(not exp_st.is_empty() and int(exp_st["stage_type"]) == int(CombatEnums.StageType.EXP_FARM), "T03-03: Built-in EXP Farm Stage 'exp_slime_invasion_01' exists with StageType.EXP_FARM")
+	var exp_sum: Dictionary = scm2.get_stage_summary(exp_st, esm2, reg)
+	_assert(bool(exp_sum["valid"]) and int(exp_sum["total_enemies"]) == 20, "T03-03: EXP Farm summary tallies 20 Slimes across 2 Spawn Groups")
+
+	ps.clear_player()
+	ps.add_player_unit(reg.wildflowers_by_id["nadeshiko"])
+	ps.add_player_unit(orig_naz)
+	ps.add_player_unit(reg.wildflowers_by_id["sumire"])
+	main._on_play_pve_stage(exp_st, -1)
+	await get_tree().process_frame
+	_assert(not bm.pve_controller.use_continuous_blocks and is_equal_approx(bm.config.arena_max_x - bm.config.arena_min_x, 1850.0), "T03-03: EXP Farm uses Single Extended Battle Block (1850px)")
+	_assert(bm.enemy_combat_units.size() == 10 and bm.pve_controller.has_pending_spawn_groups() and bm.pve_controller.get_remaining_enemy_count() == 20, "T03-03: Delayed Group 1 spawned 10 Slimes with 10 more pending (remaining=20)")
+
+	# Defeat ALL 10 enemies from Group 1 BEFORE Group 2's 4.5s delay -> Victory MUST BE BLOCKED!
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[1], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	bm._process(0.1)
+	_assert(bm.battle_state == CombatEnums.BattleState.RUNNING and bm.pve_controller.has_pending_spawn_groups(), "T03-03: Clear Condition BLOCKED premature Victory while Group 2 is still pending!")
+
+	# Advance combat timer past 4.5s -> Group 2 spawns 10 more Slimes!
+	for _eg in range(50):
+		bm._process(0.1)
+		if not bm.pve_controller.has_pending_spawn_groups():
+			break
+	_assert(not bm.pve_controller.has_pending_spawn_groups() and bm.pve_controller.get_remaining_enemy_count() == 10, "T03-03: Delayed Group 2 spawned +10 Slimes cleanly inside same Extended Block")
+
+	# Defeat Group 2 -> NOW Victory triggers with full stats & EXP Reward Preview!
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[1], 99999.0, 1.0, CombatEnums.AttackType.SLASH, true)
+	bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY and bm.stats_tracker.total_enemies_defeated == 20, "T03-03: Defeating all 20 Slimes triggered Victory cleanly")
+	var exp_prev: Dictionary = CombatStatsTracker.compute_exp_reward_preview(exp_st, true, bm.stats_tracker.total_enemies_defeated)
+	_assert(int(exp_prev["total_exp"]) == 2400 and bm.stats_tracker.total_player_damage > 0.0 and bm.stats_tracker.ex_skill_damage > 0.0, "T03-03: Combat Stats & Configurable EXP Reward Preview computed accurately (+2400 EXP)")
+	_assert("EXP Reward Preview: +2400 EXP" in main.battle_ui._result_reason.text, "T03-03: Result Overlay displays Combat Results & EXP Reward Preview")
+
+	# Verify SEQUENTIAL_GROUPS on 30-Slime Surge Stage (15 -> clear -> 15 -> Victory)
+	var exp30: Dictionary = scm2.get_stage_by_id("exp_slime_invasion_swarm_30")
+	main._on_play_pve_stage(exp30, -1)
+	await get_tree().process_frame
+	_assert(bm.enemy_combat_units.size() == 15 and bm.pve_controller.get_remaining_enemy_count() == 30, "T03-03: 30-Slime Sequential Stage spawned Group 1 (15) with Group 2 (15) queued")
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	for _s30 in range(15):
+		bm._process(0.1)
+	_assert(not bm.pve_controller.has_pending_spawn_groups() and bm.pve_controller.get_remaining_enemy_count() == 15, "T03-03: Sequential Group 2 (15 Slimes) spawned after Group 1 cleared")
+	main._on_return_to_party()
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

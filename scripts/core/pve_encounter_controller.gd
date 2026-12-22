@@ -37,6 +37,14 @@ var wave_cleared_count: int = 0
 var last_spawn_positions: Array[Vector2] = []
 var _triggered_wave_indices: Dictionary = {} ## Prevents duplicate wave triggers!
 
+# T03-03 Spawn Groups within a single Extended Battle Block (SPAWN_ALL / SEQUENTIAL_GROUPS / DELAYED_GROUPS)
+var _active_spawn_mode: String = "SPAWN_ALL"
+var _active_spawn_groups: Array[Dictionary] = []
+var _spawned_group_indices: Dictionary = {}
+var _wave_combat_elapsed: float = 0.0
+var _seq_group_wait_timer: float = -1.0
+var _pending_group_enemy_estimate: int = 0
+
 func setup(p_bm: BattleManager, p_esm: EnemySetManager, p_reg: GameDataRegistry) -> void:
 	battle_manager = p_bm
 	enemy_set_manager = p_esm
@@ -57,6 +65,12 @@ func reset() -> void:
 	wave_cleared_count = 0
 	last_spawn_positions.clear()
 	_triggered_wave_indices.clear()
+	_active_spawn_mode = "SPAWN_ALL"
+	_active_spawn_groups.clear()
+	_spawned_group_indices.clear()
+	_wave_combat_elapsed = 0.0
+	_seq_group_wait_timer = -1.0
+	_pending_group_enemy_estimate = 0
 
 func is_traveling() -> bool:
 	return active and wave_state == WaveState.TRAVEL
@@ -76,24 +90,34 @@ func start_stage(p_stage_config: Dictionary, p_single_wave_index: int = -1) -> D
 	if waves.is_empty():
 		return { "ok": false, "error": "Stage has no waves configured." }
 
-	# Validate referenced wave(s) before starting
+	# Validate referenced wave(s) before starting (supports both single enemy_set_id and T03-03 spawn_groups!)
+	var check_indices: Array[int] = []
 	if p_single_wave_index >= 0:
 		if p_single_wave_index >= waves.size():
 			return { "ok": false, "error": "Selected wave index out of range." }
-		var w_single: Dictionary = waves[p_single_wave_index]
-		var es_single := enemy_set_manager.get_set_by_id(str(w_single.get("enemy_set_id", "")))
-		var errs_s := enemy_set_manager.validate_set(es_single, registry, true)
-		if not errs_s.is_empty():
-			return { "ok": false, "error": " | ".join(errs_s) }
+		check_indices.append(p_single_wave_index)
 	else:
 		for i in range(waves.size()):
-			var wi: Dictionary = waves[i]
+			check_indices.append(i)
+	for wi_idx in check_indices:
+		var wi: Dictionary = waves[wi_idx]
+		var s_groups: Array = wi.get("spawn_groups", []) if (wi.get("spawn_groups", null) is Array) else []
+		if not s_groups.is_empty():
+			for gi in range(s_groups.size()):
+				var g_sid := str((s_groups[gi] as Dictionary).get("enemy_set_id", ""))
+				var g_es := enemy_set_manager.get_set_by_id(g_sid)
+				if g_es.is_empty():
+					return { "ok": false, "error": "Wave %d Group %d: Enemy Set '%s' not found." % [wi_idx + 1, gi + 1, g_sid] }
+				var g_errs := enemy_set_manager.validate_set(g_es, registry, true)
+				if not g_errs.is_empty():
+					return { "ok": false, "error": "Wave %d Group %d: %s" % [wi_idx + 1, gi + 1, " | ".join(g_errs)] }
+		else:
 			var esi := enemy_set_manager.get_set_by_id(str(wi.get("enemy_set_id", "")))
 			if esi.is_empty():
-				return { "ok": false, "error": "Wave %d: Enemy Set '%s' not found." % [i + 1, str(wi.get("enemy_set_id", ""))] }
+				return { "ok": false, "error": "Wave %d: Enemy Set '%s' not found." % [wi_idx + 1, str(wi.get("enemy_set_id", ""))] }
 			var errs_i := enemy_set_manager.validate_set(esi, registry, true)
 			if not errs_i.is_empty():
-				return { "ok": false, "error": "Wave %d: %s" % [i + 1, " | ".join(errs_i)] }
+				return { "ok": false, "error": "Wave %d: %s" % [wi_idx + 1, " | ".join(errs_i)] }
 
 	active = true
 	stage_config = p_stage_config.duplicate(true)
@@ -165,7 +189,16 @@ func get_remaining_enemy_count() -> int:
 	for e in battle_manager.enemy_combat_units:
 		if is_instance_valid(e) and e.is_alive():
 			count += 1
-	return count
+	return count + _pending_group_enemy_estimate
+
+func has_pending_spawn_groups() -> bool:
+	return not _active_spawn_groups.is_empty() and _spawned_group_indices.size() < _active_spawn_groups.size()
+
+func get_spawned_group_count() -> int:
+	return _spawned_group_indices.size()
+
+func get_total_group_count() -> int:
+	return _active_spawn_groups.size()
 
 func _spawn_wave(wave_idx: int) -> void:
 	if not active or _triggered_wave_indices.has(wave_idx):
@@ -176,8 +209,6 @@ func _spawn_wave(wave_idx: int) -> void:
 
 	_triggered_wave_indices[wave_idx] = true
 	var w: Dictionary = waves[wave_idx]
-	var set_id: String = str(w.get("enemy_set_id", ""))
-	var es: Dictionary = enemy_set_manager.get_set_by_id(set_id)
 	var b_min_x: float = -INF
 	var b_max_x: float = INF
 	var blk: Dictionary = get_active_block()
@@ -188,12 +219,49 @@ func _spawn_wave(wave_idx: int) -> void:
 		if battle_manager != null and battle_manager.config != null:
 			battle_manager.config.arena_min_x = b_min_x
 			battle_manager.config.arena_max_x = b_max_x
+
+	# T03-03 Spawn Groups support inside a single Battle Block
+	_active_spawn_mode = str(w.get("spawn_mode", "SPAWN_ALL")).to_upper()
+	_active_spawn_groups.clear()
+	_spawned_group_indices.clear()
+	_wave_combat_elapsed = 0.0
+	_seq_group_wait_timer = -1.0
+	_pending_group_enemy_estimate = 0
+	last_spawn_positions.clear()
+	wave_spawned_count = 0
+
+	var raw_groups: Array = w.get("spawn_groups", []) if (w.get("spawn_groups", null) is Array) else []
+	if not raw_groups.is_empty():
+		for gv in raw_groups:
+			if gv is Dictionary:
+				_active_spawn_groups.append((gv as Dictionary).duplicate(true))
+		_recalc_pending_group_estimate()
+		battle_manager.spawn_pve_wave_enemies([]) # Clear previous wave enemies cleanly
+		for p in battle_manager.player_combat_units:
+			if is_instance_valid(p) and p.is_alive() and p.ai != null:
+				p.ai.state = CombatEnums.AIState.ACQUIRE_TARGET
+		wave_state = WaveState.IN_COMBAT
+		state_timer = 0.0
+
+		if _active_spawn_mode == "SPAWN_ALL":
+			for gi in range(_active_spawn_groups.size()):
+				_spawn_group(gi, b_min_x, b_max_x, wave_idx)
+		elif _active_spawn_mode == "SEQUENTIAL_GROUPS":
+			_spawn_group(0, b_min_x, b_max_x, wave_idx)
+		else: # DELAYED_GROUPS
+			for gi in range(_active_spawn_groups.size()):
+				if float(_active_spawn_groups[gi].get("spawn_delay", 0.0)) <= 0.01:
+					_spawn_group(gi, b_min_x, b_max_x, wave_idx)
+		CombatEvents.wave_started.emit(get_display_wave_number(), total_waves, get_current_wave_name(), wave_spawned_count + _pending_group_enemy_estimate)
+		return
+
+	var set_id: String = str(w.get("enemy_set_id", ""))
+	var es: Dictionary = enemy_set_manager.get_set_by_id(set_id)
 	var plan: Dictionary = enemy_set_manager.resolve_spawn_plan(es, registry, battle_manager.config, 202612 + wave_idx * 131, b_min_x, b_max_x)
 	if not bool(plan.get("ok", false)):
 		return
 
 	var spawns: Array = plan.get("spawns", [])
-	last_spawn_positions.clear()
 	for sp in spawns:
 		last_spawn_positions.append(sp["pos"])
 
@@ -205,6 +273,70 @@ func _spawn_wave(wave_idx: int) -> void:
 	wave_state = WaveState.IN_COMBAT
 	state_timer = 0.0
 	CombatEvents.wave_started.emit(get_display_wave_number(), total_waves, get_current_wave_name(), wave_spawned_count)
+
+func _recalc_pending_group_estimate() -> void:
+	_pending_group_enemy_estimate = 0
+	for gi in range(_active_spawn_groups.size()):
+		if _spawned_group_indices.has(gi):
+			continue
+		var g: Dictionary = _active_spawn_groups[gi]
+		var q_ovr: int = int(g.get("quantity_override", 0))
+		if q_ovr > 0:
+			_pending_group_enemy_estimate += q_ovr
+		else:
+			var es: Dictionary = enemy_set_manager.get_set_by_id(str(g.get("enemy_set_id", "")))
+			if not es.is_empty():
+				_pending_group_enemy_estimate += int(enemy_set_manager.get_set_summary(es, registry)["total"])
+
+func _spawn_group(group_idx: int, b_min_x: float, b_max_x: float, wave_idx: int) -> void:
+	if group_idx < 0 or group_idx >= _active_spawn_groups.size() or _spawned_group_indices.has(group_idx):
+		return
+	_spawned_group_indices[group_idx] = true
+	var g: Dictionary = _active_spawn_groups[group_idx]
+	var es_orig: Dictionary = enemy_set_manager.get_set_by_id(str(g.get("enemy_set_id", "")))
+	if es_orig.is_empty():
+		_recalc_pending_group_estimate()
+		return
+	var es: Dictionary = es_orig.duplicate(true)
+	var zone_ovr: String = str(g.get("spawn_zone_override", "")).strip_edges()
+	var q_ovr: int = int(g.get("quantity_override", 0))
+	var entries: Array = es.get("entries", [])
+	if not zone_ovr.is_empty():
+		for ev in entries:
+			if ev is Dictionary:
+				(ev as Dictionary)["spawn_zone"] = zone_ovr
+	if q_ovr > 0 and not entries.is_empty():
+		# Proportionally scale/limit entries to exact quantity_override while keeping enemy composition!
+		var orig_total: int = 0
+		for ev in entries:
+			if ev is Dictionary:
+				orig_total += maxi(1, int((ev as Dictionary).get("quantity", 1)))
+		var assigned: int = 0
+		var scaled: Array = []
+		for ei in range(entries.size()):
+			var ed: Dictionary = (entries[ei] as Dictionary).duplicate(true)
+			var q: int = maxi(1, int(ed.get("quantity", 1)))
+			var new_q: int = q_ovr - assigned if ei == entries.size() - 1 else maxi(0, int(round(float(q) * float(q_ovr) / float(maxi(1, orig_total)))))
+			new_q = clampi(new_q, 0, q_ovr - assigned)
+			if new_q > 0:
+				ed["quantity"] = new_q
+				scaled.append(ed)
+				assigned += new_q
+		es["entries"] = scaled
+
+	var plan: Dictionary = enemy_set_manager.resolve_spawn_plan(es, registry, battle_manager.config, 202612 + wave_idx * 131 + group_idx * 37, b_min_x, b_max_x)
+	if not bool(plan.get("ok", false)):
+		_recalc_pending_group_estimate()
+		return
+	var spawns: Array = plan.get("spawns", [])
+	for sp in spawns:
+		last_spawn_positions.append(sp["pos"])
+	wave_spawned_count += spawns.size()
+	battle_manager.append_pve_wave_enemies(spawns)
+	_recalc_pending_group_estimate()
+	if group_idx > 0:
+		var gname := str(g.get("group_name", "Group %d" % (group_idx + 1)))
+		CombatEvents.wave_started.emit(group_idx + 1, _active_spawn_groups.size(), gname, spawns.size())
 
 func _apply_carry_over_rules_between_waves() -> void:
 	var co: Dictionary = stage_config.get("carry_over", StageConfigManager.default_carry_over())
@@ -281,8 +413,36 @@ func step(battle_delta: float, alive_players: int, alive_enemies: int) -> String
 				_spawn_wave(current_wave_index)
 
 		WaveState.IN_COMBAT:
-			# Verify all enemies for this wave were actually spawned AND defeated
-			if wave_spawned_count > 0 and alive_enemies <= 0:
+			_wave_combat_elapsed += battle_delta
+			var spawned_group_this_tick: bool = false
+			# T03-03: Process Delayed or Sequential Spawn Groups inside active Battle Block!
+			if has_pending_spawn_groups():
+				var blk_g: Dictionary = get_active_block()
+				var g_min_x: float = float(blk_g.get("start_x", -INF))
+				var g_max_x: float = float(blk_g.get("end_x", INF))
+				if _active_spawn_mode == "DELAYED_GROUPS":
+					for gi in range(_active_spawn_groups.size()):
+						if not _spawned_group_indices.has(gi):
+							var g_del: float = maxf(0.0, float(_active_spawn_groups[gi].get("spawn_delay", 0.0)))
+							if _wave_combat_elapsed >= g_del:
+								_spawn_group(gi, g_min_x, g_max_x, current_wave_index)
+								spawned_group_this_tick = true
+				elif _active_spawn_mode == "SEQUENTIAL_GROUPS":
+					if alive_enemies <= 0:
+						var next_g: int = _spawned_group_indices.size()
+						if next_g < _active_spawn_groups.size():
+							var wait_s: float = maxf(0.0, float(_active_spawn_groups[next_g].get("spawn_delay", 0.0)))
+							if _seq_group_wait_timer < 0.0:
+								_seq_group_wait_timer = wait_s
+							_seq_group_wait_timer -= battle_delta
+							if _seq_group_wait_timer <= 0.0:
+								_seq_group_wait_timer = -1.0
+								_spawn_group(next_g, g_min_x, g_max_x, current_wave_index)
+								spawned_group_this_tick = true
+
+			# CRITICAL (T03-03): Victory MUST NOT trigger until ALL pending Spawn Groups have spawned AND all enemies defeated!
+			var live_now: int = get_remaining_enemy_count()
+			if not spawned_group_this_tick and not has_pending_spawn_groups() and wave_spawned_count > 0 and alive_enemies <= 0 and live_now <= 0:
 				wave_cleared_count += 1
 				var waves: Array = stage_config.get("waves", [])
 				var is_last_wave: bool = (single_wave_index >= 0) or (current_wave_index >= waves.size() - 1)

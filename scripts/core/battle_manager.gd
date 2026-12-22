@@ -18,6 +18,7 @@ var enemy_cost_manager: CostManager
 var enemy_card_manager: SkillCardManager
 var competitive_ai: CompetitiveAIController
 var pve_controller: PveEncounterController
+var stats_tracker: CombatStatsTracker
 var damage_calculator: DamageCalculator
 var skill_engine: SkillEngine
 
@@ -56,6 +57,8 @@ func setup(p_config: BattleConfig, p_matrix: DamageMatrixData, p_party_setup: Pa
 	skill_engine = SkillEngine.new(self, damage_calculator, config)
 	competitive_ai = CompetitiveAIController.new(self, enemy_cost_manager, enemy_card_manager, skill_engine, config)
 	pve_controller = PveEncounterController.new()
+	stats_tracker = CombatStatsTracker.new()
+	stats_tracker.attach(battle_timer)
 
 	if not CombatEvents.unit_defeated.is_connected(_on_unit_defeated):
 		CombatEvents.unit_defeated.connect(_on_unit_defeated)
@@ -134,6 +137,7 @@ func start_pve_stage_battle(
 	var duration: float = maxf(30.0, float(stage_dict.get("battle_duration", config.default_battle_duration)))
 	battle_timer.reset(duration)
 	battle_timer.start()
+	stats_tracker.reset(true)
 	_set_battle_state(CombatEnums.BattleState.RUNNING)
 
 	var res := pve_controller.start_stage(stage_dict, single_wave_index)
@@ -160,6 +164,18 @@ func spawn_pve_wave_enemies(spawns: Array) -> void:
 		var spawn_pos: Vector2 = sp["pos"]
 		var delay: float = float(idx % 6) * 0.03
 		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, idx, spawn_pos, delay)
+		enemy_combat_units.append(unit)
+	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
+
+## Appends Delayed / Sequential Spawn Group enemies inside the active Battle Block without clearing alive units (T03-03).
+func append_pve_wave_enemies(spawns: Array) -> void:
+	var base_idx: int = enemy_combat_units.size()
+	for idx in range(spawns.size()):
+		var sp: Dictionary = spawns[idx]
+		var edata: UnitData = (sp["unit_data"] as UnitData).clone_unit_data()
+		var spawn_pos: Vector2 = sp["pos"]
+		var delay: float = float(idx % 6) * 0.03
+		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, base_idx + idx, spawn_pos, delay)
 		enemy_combat_units.append(unit)
 	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
 
@@ -222,6 +238,7 @@ func start_battle(stage: StageData) -> bool:
 	var duration: float = stage.battle_duration if stage != null else config.default_battle_duration
 	battle_timer.reset(duration)
 	battle_timer.start()
+	stats_tracker.reset(true)
 
 	_set_battle_state(CombatEnums.BattleState.RUNNING)
 	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
@@ -449,6 +466,8 @@ func _check_victory_or_defeat(b_delta: float = 0.0) -> void:
 
 func _end_battle(victory: bool, reason: String) -> void:
 	battle_timer.stop()
+	if stats_tracker != null:
+		stats_tracker.stop_recording()
 	cancel_skill_selection()
 	_cancel_skill_scene()
 	_set_battle_state(CombatEnums.BattleState.VICTORY if victory else CombatEnums.BattleState.DEFEAT)
