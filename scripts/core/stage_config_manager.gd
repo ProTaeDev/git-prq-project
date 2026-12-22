@@ -45,7 +45,9 @@ static func make_wave(
 	enemy_set_id: String,
 	spawn_condition: String = "PREVIOUS_WAVE_CLEARED",
 	spawn_delay: float = 0.0,
-	transition_delay: float = 1.5
+	transition_delay: float = 1.5,
+	block_width: float = 1200.0,
+	encounter_trigger_offset: float = 280.0
 ) -> Dictionary:
 	return {
 		"wave_number": wave_number,
@@ -54,18 +56,111 @@ static func make_wave(
 		"spawn_condition": spawn_condition,
 		"spawn_delay": maxf(0.0, spawn_delay),
 		"transition_delay": maxf(0.0, transition_delay),
+		"block_width": maxf(960.0, block_width),
+		"encounter_trigger_offset": maxf(120.0, encounter_trigger_offset),
+	}
+
+## Computes cumulative Continuous Battlefield Block layout from individual Block Widths & Block Spacing (T03-02).
+## Backward compatible: older stages without block_width auto-default to 1160px per block.
+static func compute_battlefield_layout(stage_dict: Dictionary) -> Dictionary:
+	var waves: Array = stage_dict.get("waves", [])
+	var block_gap: float = maxf(0.0, float(stage_dict.get("block_spacing", 480.0)))
+	var use_continuous: bool = bool(stage_dict.get("use_continuous_blocks", false))
+	var blocks: Array[Dictionary] = []
+	var cursor_x: float = -540.0
+
+	if not use_continuous:
+		for i in range(waves.size()):
+			var w: Dictionary = waves[i]
+			var bw: float = maxf(1080.0, float(w.get("block_width", 1080.0)))
+			var bmin: float = -bw * 0.5
+			var bmax: float = bw * 0.5
+			blocks.append({
+				"wave_index": i,
+				"start_x": bmin,
+				"end_x": bmax,
+				"width": bw,
+				"player_entry_x": bmin + 205.0,
+				"encounter_trigger_x": bmin + 205.0,
+			})
+		var total_w: float = float(blocks[0]["width"]) if not blocks.is_empty() else 1080.0
+		return {
+			"use_continuous": false,
+			"world_min_x": -total_w * 0.5,
+			"world_max_x": total_w * 0.5,
+			"blocks": blocks,
+		}
+
+	for i in range(waves.size()):
+		var w: Dictionary = waves[i]
+		var bw: float = maxf(960.0, float(w.get("block_width", 1200.0)))
+		var trig_off: float = clampf(float(w.get("encounter_trigger_offset", 280.0)), 100.0, bw * 0.45)
+		var b_start: float = cursor_x
+		var b_end: float = b_start + bw
+		blocks.append({
+			"wave_index": i,
+			"start_x": b_start,
+			"end_x": b_end,
+			"width": bw,
+			"player_entry_x": b_start + 170.0,
+			"encounter_trigger_x": b_start + trig_off,
+		})
+		cursor_x = b_end + block_gap
+
+	var world_min: float = float(blocks[0]["start_x"]) if not blocks.is_empty() else -540.0
+	var world_max: float = float(blocks[blocks.size() - 1]["end_x"]) if not blocks.is_empty() else 540.0
+	return {
+		"use_continuous": true,
+		"world_min_x": world_min,
+		"world_max_x": world_max,
+		"blocks": blocks,
 	}
 
 func _build_builtin_stages() -> void:
 	builtin_stages.clear()
 	builtin_by_id.clear()
 
-	# T02-12 Section 10 — Initial Test Stage: Slime Invasion (3 Waves)
+	# T03-02 Section 9 — Initial Adventure Stage: Slime Adventure (3 Continuous Blocks with Individual Widths!)
+	var slime_adventure := {
+		"schema_version": SCHEMA_VERSION,
+		"config_type": "ORIGINAL",
+		"stage_id": "adv_slime_adventure_01",
+		"stage_name": "Slime Adventure",
+		"stage_type": int(CombatEnums.StageType.ADVENTURE),
+		"clear_condition": int(CombatEnums.ClearCondition.DEFEAT_ALL),
+		"score_metric": int(CombatEnums.ScoreMetric.CLEAR_TIME),
+		"reward_type": int(CombatEnums.RewardType.CUSTOM),
+		"use_continuous_blocks": true,
+		"block_spacing": 480.0,
+		"party_travel_speed": 2.3,
+		"description": "Continuous 3-Block Adventure Stage: Block 1 Standard (Slime Swarm) -> Block 2 Extended (Mixed Encounter) -> Block 3 Wide Boss Arena (Giant Slime Guard).",
+		"battlefield_ref": "arena_2d_continuous",
+		"player_spawn_x": -370.0,
+		"enemy_spawn_zones": ["FRONT", "MIDDLE", "BACK"],
+		"battle_duration": 210.0,
+		"carry_over": default_carry_over(),
+		"waves": [
+			make_wave(1, "Slime Swarm", "set_slime_swarm", "ENCOUNTER_TRIGGER", 0.0, 0.8, 1180.0, 260.0),
+			make_wave(2, "Mixed Encounter", "set_mixed_encounter", "ENCOUNTER_TRIGGER", 0.0, 0.8, 1460.0, 280.0),
+			make_wave(3, "Giant Slime Guard", "set_giant_slime_guard", "ENCOUNTER_TRIGGER", 0.0, 0.0, 1760.0, 300.0),
+		],
+	}
+	builtin_stages.append(slime_adventure)
+	builtin_by_id["adv_slime_adventure_01"] = slime_adventure
+
+	# T02-12 Section 10 — Initial Test Stage: Slime Invasion (Single-Arena 3 Waves — preserved for regression compatibility)
 	var slime_invasion := {
 		"schema_version": SCHEMA_VERSION,
 		"config_type": "ORIGINAL",
 		"stage_id": "test_slime_invasion_01",
 		"stage_name": "Slime Invasion",
+		"stage_type": int(CombatEnums.StageType.ADVENTURE),
+		"clear_condition": int(CombatEnums.ClearCondition.DEFEAT_ALL),
+		"score_metric": int(CombatEnums.ScoreMetric.CLEAR_TIME),
+		"reward_type": int(CombatEnums.RewardType.CUSTOM),
+		"use_continuous_blocks": false,
+		"block_spacing": 0.0,
+		"party_travel_speed": 2.3,
 		"description": "3-Wave PvE Stage: Wave 1 Slime Swarm (15) -> Wave 2 Mixed Encounter (10) -> Wave 3 Giant Slime Guard (7).",
 		"battlefield_ref": "arena_2d_default",
 		"player_spawn_x": -335.0,
@@ -73,9 +168,9 @@ func _build_builtin_stages() -> void:
 		"battle_duration": 180.0,
 		"carry_over": default_carry_over(),
 		"waves": [
-			make_wave(1, "Slime Swarm", "set_slime_swarm", "STAGE_START", 0.0, 1.5),
-			make_wave(2, "Mixed Encounter", "set_mixed_encounter", "PREVIOUS_WAVE_CLEARED", 0.0, 1.5),
-			make_wave(3, "Giant Slime Guard", "set_giant_slime_guard", "PREVIOUS_WAVE_CLEARED", 0.0, 0.0),
+			make_wave(1, "Slime Swarm", "set_slime_swarm", "STAGE_START", 0.0, 1.5, 1080.0, 200.0),
+			make_wave(2, "Mixed Encounter", "set_mixed_encounter", "PREVIOUS_WAVE_CLEARED", 0.0, 1.5, 1080.0, 200.0),
+			make_wave(3, "Giant Slime Guard", "set_giant_slime_guard", "PREVIOUS_WAVE_CLEARED", 0.0, 0.0, 1080.0, 200.0),
 		],
 	}
 	builtin_stages.append(slime_invasion)

@@ -16,6 +16,14 @@ var _base_cam_zoom: Vector2 = Vector2.ONE
 var _shake_timer: float = 0.0
 var _shake_strength: float = 0.0
 
+# T03-02 Continuous Battlefield & Horizontal Camera Scroll
+var world_min_x: float = -540.0
+var world_max_x: float = 540.0
+var _camera_follow_enabled: bool = false
+var _follow_units: Array = []
+var _cam_half_view_w: float = 576.0
+var _cam_lookahead_x: float = 120.0
+
 # M03D Short EX Skill Scene zoom state
 var _skill_scene_active: bool = false
 var _skill_scene_focus_pos: Vector2 = Vector2.ZERO
@@ -82,9 +90,63 @@ func trigger_camera_shake(strength: float, duration: float) -> void:
 	_shake_strength = maxf(_shake_strength, strength)
 	_shake_timer = maxf(_shake_timer, duration)
 
+## Expands or resets the single 2D Battlefield Scene bounds for Continuous Multi-Block Stages (T03-02).
+func set_continuous_world_bounds(p_min_x: float, p_max_x: float, follow_units: Array = [], snap_x: float = NAN) -> void:
+	world_min_x = p_min_x
+	world_max_x = maxf(p_min_x + 1080.0, p_max_x)
+	_follow_units = follow_units
+	_camera_follow_enabled = (world_max_x - world_min_x) > 1120.0
+	if _backdrop != null:
+		(_backdrop as _ModernFantasyArena2D).world_min_x = world_min_x
+		(_backdrop as _ModernFantasyArena2D).world_max_x = world_max_x
+		_backdrop.queue_redraw()
+	if not is_nan(snap_x) and camera != null:
+		var clamped_x := _clamp_camera_x(snap_x)
+		_base_cam_pos = Vector2(clamped_x, 340.0)
+		camera.position = _base_cam_pos
+
+func reset_world_bounds() -> void:
+	world_min_x = config.arena_min_x if config != null else -540.0
+	world_max_x = config.arena_max_x if config != null else 540.0
+	_camera_follow_enabled = false
+	_follow_units.clear()
+	_base_cam_pos = Vector2((world_min_x + world_max_x) * 0.5, 340.0)
+	if camera != null:
+		camera.position = _base_cam_pos
+	if _backdrop != null:
+		(_backdrop as _ModernFantasyArena2D).world_min_x = world_min_x
+		(_backdrop as _ModernFantasyArena2D).world_max_x = world_max_x
+		_backdrop.queue_redraw()
+
+func _clamp_camera_x(desired_x: float) -> float:
+	var vp := get_viewport()
+	var half_w: float = (vp.get_visible_rect().size.x * 0.5) if vp != null else _cam_half_view_w
+	var span: float = world_max_x - world_min_x
+	if span <= half_w * 2.0:
+		return (world_min_x + world_max_x) * 0.5
+	return clampf(desired_x, world_min_x + half_w - 40.0, world_max_x - half_w + 40.0)
+
+func _compute_party_camera_x() -> float:
+	if not _camera_follow_enabled or _follow_units.is_empty():
+		return _base_cam_pos.x
+	var sum_x: float = 0.0
+	var cnt: int = 0
+	for u in _follow_units:
+		if u is Node2D and is_instance_valid(u) and u.is_alive():
+			sum_x += (u as Node2D).global_position.x
+			cnt += 1
+	if cnt <= 0:
+		return _base_cam_pos.x
+	var avg_x: float = sum_x / float(cnt)
+	return _clamp_camera_x(avg_x + _cam_lookahead_x)
+
 func _process(delta: float) -> void:
 	if camera == null:
 		return
+
+	if _camera_follow_enabled and not _aiming_skill and not _skill_scene_active:
+		var follow_x := _compute_party_camera_x()
+		_base_cam_pos.x = lerpf(_base_cam_pos.x, follow_x, clampf(delta * 5.2, 0.0, 1.0))
 
 	var target_pos: Vector2 = _base_cam_pos
 	var target_zoom: Vector2 = _base_cam_zoom
@@ -146,39 +208,37 @@ func pick_unit_at_screen(screen_pos: Vector2, all_units: Array) -> CombatUnit:
 
 
 class _ModernFantasyArena2D extends Node2D:
-	## Clean Stylized Modern Fantasy 2D Battlefield Backdrop (Walkable Depth Band, NO 3x3 Grid)
+	## Clean Stylized Modern Fantasy 2D Battlefield Backdrop (Supports Extended Continuous Multi-Block Widths)
 	var config: BattleConfig
+	var world_min_x: float = -540.0
+	var world_max_x: float = 540.0
 
 	func _draw() -> void:
 		if config == null:
 			return
-		var min_x: float = config.arena_min_x - 240.0
-		var max_x: float = config.arena_max_x + 240.0
+		var min_x: float = world_min_x - 320.0
+		var max_x: float = world_max_x + 320.0
 		var width: float = max_x - min_x
 
 		# Upper Modern Fantasy Sky / City Plaza Horizon
 		draw_rect(Rect2(min_x, -260.0, width, 450.0), Color("#262235"))
 		draw_rect(Rect2(min_x, 40.0, width, 150.0), Color("#322C46"))
 
-		# Stylized modern city silhouette spires (Emerald & Violet subtle accents)
+		# Tiled stylized modern city silhouette spires spanning the full continuous stage width
 		var bld_col := Color("#1E1A2B")
-		var towers: Array = [
-			Rect2(-640, -10, 95, 200),
-			Rect2(-520, 30, 80, 160),
-			Rect2(-400, -35, 110, 225),
-			Rect2(-240, 20, 120, 170),
-			Rect2(-80, -25, 130, 215),
-			Rect2(95, 15, 105, 175),
-			Rect2(235, -40, 120, 230),
-			Rect2(390, 25, 95, 165),
-			Rect2(520, -10, 115, 200),
-		]
-		for r in towers:
-			var rect: Rect2 = r
+		var pattern_heights: Array[float] = [200.0, 160.0, 225.0, 170.0, 215.0, 175.0, 230.0, 165.0]
+		var pattern_widths: Array[float] = [95.0, 80.0, 110.0, 120.0, 130.0, 105.0, 120.0, 95.0]
+		var bx: float = floorf(min_x / 140.0) * 140.0
+		var pidx: int = 0
+		while bx < max_x:
+			var tw: float = pattern_widths[pidx % pattern_widths.size()]
+			var th: float = pattern_heights[pidx % pattern_heights.size()]
+			var rect := Rect2(bx, 190.0 - th, tw, th)
 			draw_rect(rect, bld_col)
-			# Lit windows hint
 			draw_rect(Rect2(rect.position.x + 14, rect.position.y + 22, 10, 14), Color(0.47, 0.33, 0.71, 0.38))
 			draw_rect(Rect2(rect.position.x + 34, rect.position.y + 42, 10, 14), Color(0.15, 0.59, 0.42, 0.36))
+			bx += tw + 35.0
+			pidx += 1
 
 		# Low plaza balustrade / parapet separating sky from walkable street
 		var curb_y: float = config.arena_min_y - 42.0
@@ -192,18 +252,16 @@ class _ModernFantasyArena2D extends Node2D:
 		draw_rect(Rect2(min_x, ground_top, width, ground_h), Color("#464059"))
 		draw_rect(Rect2(min_x, config.arena_min_y - 12.0, width, (config.arena_max_y - config.arena_min_y) + 32.0), Color("#504966"))
 
-		# Subtle depth perspective horizontal lane guidelines (atmospheric, NOT a formation grid)
+		# Subtle depth perspective horizontal lane guidelines across full stage
 		var lane_1: float = lerpf(config.arena_min_y, config.arena_max_y, 0.33)
 		var lane_2: float = lerpf(config.arena_min_y, config.arena_max_y, 0.67)
-		draw_line(Vector2(config.arena_min_x, config.arena_min_y), Vector2(config.arena_max_x, config.arena_min_y), Color(1.0, 1.0, 1.0, 0.08), 1.5)
-		draw_line(Vector2(config.arena_min_x, lane_1), Vector2(config.arena_max_x, lane_1), Color(1.0, 1.0, 1.0, 0.05), 1.0)
-		draw_line(Vector2(config.arena_min_x, lane_2), Vector2(config.arena_max_x, lane_2), Color(1.0, 1.0, 1.0, 0.05), 1.0)
-		draw_line(Vector2(config.arena_min_x, config.arena_max_y), Vector2(config.arena_max_x, config.arena_max_y), Color(1.0, 1.0, 1.0, 0.08), 1.5)
+		draw_line(Vector2(world_min_x, config.arena_min_y), Vector2(world_max_x, config.arena_min_y), Color(1.0, 1.0, 1.0, 0.08), 1.5)
+		draw_line(Vector2(world_min_x, lane_1), Vector2(world_max_x, lane_1), Color(1.0, 1.0, 1.0, 0.05), 1.0)
+		draw_line(Vector2(world_min_x, lane_2), Vector2(world_max_x, lane_2), Color(1.0, 1.0, 1.0, 0.05), 1.0)
+		draw_line(Vector2(world_min_x, config.arena_max_y), Vector2(world_max_x, config.arena_max_y), Color(1.0, 1.0, 1.0, 0.08), 1.5)
 
-		# Subtle center engagement divider line (Modern Fantasy Violet)
-		draw_line(
-			Vector2(0.0, config.arena_min_y - 10.0),
-			Vector2(0.0, config.arena_max_y + 16.0),
-			Color(0.47, 0.33, 0.71, 0.35),
-			2.5
-		)
+		# Subtle distance paving markers every 500 px so scrolling motion reads clearly!
+		var px: float = ceilf(world_min_x / 500.0) * 500.0
+		while px <= world_max_x:
+			draw_line(Vector2(px, config.arena_min_y - 10.0), Vector2(px, config.arena_max_y + 16.0), Color(0.47, 0.33, 0.71, 0.28), 2.0)
+			px += 500.0

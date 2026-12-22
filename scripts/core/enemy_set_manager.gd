@@ -199,37 +199,49 @@ func get_set_summary(set_dict: Dictionary, registry: GameDataRegistry) -> Dictio
 	}
 
 ## Returns bounding Rect2 on the 2D battlefield for a named Spawn Zone.
-static func get_spawn_zone_rect(zone: String, config: BattleConfig) -> Rect2:
-	var min_x: float = 85.0
-	var max_x: float = (config.arena_max_x - 24.0) if config != null else 516.0
+## Optionally scopes enemy spawn zones inside a specific Continuous Battle Block [block_min_x, block_max_x].
+static func get_spawn_zone_rect(zone: String, config: BattleConfig, block_min_x: float = -INF, block_max_x: float = INF) -> Rect2:
+	var has_block: bool = is_finite(block_min_x) and is_finite(block_max_x) and block_max_x > block_min_x + 120.0
+	var min_x: float = lerpf(block_min_x, block_max_x, 0.48) if has_block else 85.0
+	var max_x: float = (block_max_x - 24.0) if has_block else ((config.arena_max_x - 24.0) if config != null else 516.0)
 	var min_y: float = (config.arena_min_y + 24.0) if config != null else 284.0
 	var max_y: float = (config.arena_max_y - 24.0) if config != null else 516.0
 	var mid_y: float = (min_y + max_y) * 0.5
+	var span_x: float = maxf(180.0, max_x - min_x)
+	var third_x: float = span_x / 3.0
 	match zone.to_upper():
 		"FRONT":
-			return Rect2(min_x, min_y, 145.0, max_y - min_y)
+			return Rect2(min_x, min_y, third_x, max_y - min_y)
 		"MIDDLE":
-			return Rect2(min_x + 145.0, min_y, 145.0, max_y - min_y)
+			return Rect2(min_x + third_x, min_y, third_x, max_y - min_y)
 		"BACK":
-			return Rect2(min_x + 290.0, min_y, maxf(80.0, max_x - (min_x + 290.0)), max_y - min_y)
+			return Rect2(min_x + third_x * 2.0, min_y, maxf(80.0, max_x - (min_x + third_x * 2.0)), max_y - min_y)
 		"TOP_FLANK":
-			return Rect2(min_x + 30.0, min_y, max_x - (min_x + 30.0), (mid_y - min_y) + 20.0)
+			return Rect2(min_x + 24.0, min_y, maxf(80.0, max_x - (min_x + 24.0)), (mid_y - min_y) + 20.0)
 		"BOT_FLANK":
-			return Rect2(min_x + 30.0, mid_y - 20.0, max_x - (min_x + 30.0), (max_y - mid_y) + 20.0)
+			return Rect2(min_x + 24.0, mid_y - 20.0, maxf(80.0, max_x - (min_x + 24.0)), (max_y - mid_y) + 20.0)
 		_: # FULL_RIGHT
-			return Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
+			return Rect2(min_x, min_y, span_x, max_y - min_y)
 
 ## Resolves an Enemy Set into a deterministic spawn plan using LIVE Enemy Registry data.
-## Guarantees all spawn positions stay inside Battlefield bounds and avoid abnormal overlapping.
-func resolve_spawn_plan(set_dict: Dictionary, registry: GameDataRegistry, config: BattleConfig, seed_val: int = 202611) -> Dictionary:
+## Supports optional Continuous Battle Block bounds [block_min_x, block_max_x] for T03-02+.
+func resolve_spawn_plan(
+	set_dict: Dictionary,
+	registry: GameDataRegistry,
+	config: BattleConfig,
+	seed_val: int = 202611,
+	block_min_x: float = -INF,
+	block_max_x: float = INF
+) -> Dictionary:
 	var errs := validate_set(set_dict, registry, true)
 	if not errs.is_empty():
 		return { "ok": false, "errors": errs, "spawns": [] }
 
+	var has_block: bool = is_finite(block_min_x) and is_finite(block_max_x) and block_max_x > block_min_x + 120.0
 	var spawns: Array[Dictionary] = []
 	var occupied: Array[Dictionary] = [] ## { "pos": Vector2, "radius": float }
-	var arena_min_x: float = (config.arena_min_x + 22.0) if config != null else -518.0
-	var arena_max_x: float = (config.arena_max_x - 22.0) if config != null else 518.0
+	var arena_min_x: float = (block_min_x + 22.0) if has_block else ((config.arena_min_x + 22.0) if config != null else -518.0)
+	var arena_max_x: float = (block_max_x - 22.0) if has_block else ((config.arena_max_x - 22.0) if config != null else 518.0)
 	var arena_min_y: float = (config.arena_min_y + 22.0) if config != null else 282.0
 	var arena_max_y: float = (config.arena_max_y - 22.0) if config != null else 518.0
 
@@ -243,10 +255,13 @@ func resolve_spawn_plan(set_dict: Dictionary, registry: GameDataRegistry, config
 		var zone: String = str(entry.get("spawn_zone", "FRONT"))
 		var radius: float = tpl.get_collision_radius(config)
 		var spacing: float = maxf(float(entry.get("spacing_px", 44.0)), radius * 1.65)
-		var rect: Rect2 = get_spawn_zone_rect(zone, config)
+		var rect: Rect2 = get_spawn_zone_rect(zone, config, block_min_x, block_max_x)
+		var raw_mx: float = float(entry.get("manual_x", rect.get_center().x))
+		if has_block:
+			raw_mx = block_min_x + clampf(raw_mx + 540.0, 200.0, (block_max_x - block_min_x) - 40.0)
 		var raw_positions: Array[Vector2] = _compute_entry_positions(
 			qty, form, rect, spacing,
-			float(entry.get("manual_x", rect.get_center().x)),
+			raw_mx,
 			float(entry.get("manual_y", rect.get_center().y)),
 			seed_val + e_idx * 97
 		)

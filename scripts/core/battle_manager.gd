@@ -36,9 +36,13 @@ var _active_skill_scene: Dictionary = {}
 ## Optional PvE Enemy Set spawn override (T02-11; replaced/extended by PveEncounterController in T02-12)
 var _active_enemy_set_plan: Array[Dictionary] = []
 var _active_enemy_set_name: String = ""
+var _default_arena_min_x: float = -540.0
+var _default_arena_max_x: float = 540.0
 
 func setup(p_config: BattleConfig, p_matrix: DamageMatrixData, p_party_setup: PartySetupManager, p_units_container: Node2D) -> void:
 	config = p_config
+	_default_arena_min_x = config.arena_min_x
+	_default_arena_max_x = config.arena_max_x
 	damage_matrix = p_matrix
 	party_setup = p_party_setup
 	units_container = p_units_container
@@ -92,14 +96,24 @@ func start_pve_stage_battle(
 	focus_target = null
 	selected_card_index = -1
 
-	# Spawn Player Combat & Support Units
+	# Spawn Player Combat & Support Units (positioned cleanly inside the starting Battle Block!)
+	var layout: Dictionary = StageConfigManager.compute_battlefield_layout(stage_dict)
+	var blocks: Array = layout.get("blocks", [])
+	var start_w_idx: int = single_wave_index if single_wave_index >= 0 else 0
+	var start_blk: Dictionary = blocks[start_w_idx] if (start_w_idx >= 0 and start_w_idx < blocks.size()) else {}
+	config.arena_min_x = float(layout.get("world_min_x", _default_arena_min_x))
+	config.arena_max_x = float(layout.get("world_max_x", _default_arena_max_x))
+
 	var p_total: int = party_setup.combat_slots.size()
-	var custom_px: float = float(stage_dict.get("player_spawn_x", -335.0))
+	var custom_px: float = float(start_blk.get("player_entry_x", float(stage_dict.get("player_spawn_x", -335.0))))
+	if bool(layout.get("use_continuous", false)) and not start_blk.is_empty():
+		# Start slightly left of Block's encounter trigger so Party visibly marches into Block 1!
+		custom_px = float(start_blk["start_x"]) + 115.0
 	for idx in range(p_total):
 		var udata: UnitData = party_setup.combat_slots[idx]
 		var spawn_pos: Vector2 = party_setup.get_spawn_position_2d(CombatEnums.Faction.PLAYER, idx, p_total, udata.combat_position)
 		spawn_pos.x = clampf(custom_px - float(idx) * 56.0, config.arena_min_x + 24.0, config.arena_max_x - 24.0)
-		var delay: float = float(idx) * config.slot_advance_stagger_sec
+		var delay: float = 0.0 if bool(layout.get("use_continuous", false)) else float(idx) * config.slot_advance_stagger_sec
 		var unit := _spawn_combat_unit(udata, CombatEnums.Faction.PLAYER, idx, spawn_pos, delay)
 		player_combat_units.append(unit)
 
@@ -154,6 +168,9 @@ func clear_enemy_set_override() -> void:
 	_active_enemy_set_name = ""
 	if pve_controller != null:
 		pve_controller.reset()
+	if config != null:
+		config.arena_min_x = _default_arena_min_x
+		config.arena_max_x = _default_arena_max_x
 
 func start_battle(stage: StageData) -> bool:
 	if party_setup.get_player_combat_count() <= 0:
@@ -378,9 +395,11 @@ func _process(delta: float) -> void:
 	skill_engine.step(b_delta)
 
 	var all_combat := get_all_combat_units()
-	for u in player_combat_units:
-		if is_instance_valid(u) and u.is_alive():
-			u.step_simulation(b_delta, all_combat, focus_target, config)
+	var traveling: bool = (pve_controller != null and pve_controller.is_traveling())
+	if not traveling:
+		for u in player_combat_units:
+			if is_instance_valid(u) and u.is_alive():
+				u.step_simulation(b_delta, all_combat, focus_target, config)
 	for u in enemy_combat_units:
 		if is_instance_valid(u) and u.is_alive():
 			u.step_simulation(b_delta, all_combat, null, config)

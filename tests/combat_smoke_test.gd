@@ -973,5 +973,65 @@ func _run_tests() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_bun_path))
 	bm.clear_enemy_set_override()
 
+	# --- T03-02: Continuous Stage & Extended Battle Block (Slime Adventure 3-Block Continuous Stage) ---
+	var adv_stage: Dictionary = scm2.get_stage_by_id("adv_slime_adventure_01")
+	_assert(not adv_stage.is_empty() and str(adv_stage["stage_name"]) == "Slime Adventure", "T03-02: Initial Adventure Stage 'Slime Adventure' exists")
+	var adv_layout: Dictionary = StageConfigManager.compute_battlefield_layout(adv_stage)
+	var adv_blocks: Array = adv_layout["blocks"]
+	_assert(bool(adv_layout["use_continuous"]) and adv_blocks.size() == 3, "T03-02: Continuous Stage computes 3 Battle Blocks in single 2D Scene")
+	_assert(float(adv_blocks[0]["width"]) < float(adv_blocks[1]["width"]) and float(adv_blocks[1]["width"]) < float(adv_blocks[2]["width"]), "T03-02: Individual Battle Block Widths differ per Block (1180 < 1460 < 1760)")
+	_assert(float(adv_layout["world_max_x"]) - float(adv_layout["world_min_x"]) > 4000.0, "T03-02: Extended Continuous Battlefield spans > 4000 px without scene reload")
+
+	ps.clear_player()
+	ps.add_player_unit(reg.wildflowers_by_id["nadeshiko"])
+	ps.add_player_unit(orig_naz)
+	main._on_play_pve_stage(adv_stage, -1)
+	await get_tree().process_frame
+	_assert(bm.pve_controller.is_traveling() and bm.enemy_combat_units.is_empty(), "T03-02: Stage starts in TRAVEL state before Encounter Trigger (enemies NOT pre-spawned)")
+	var start_x_b1: float = bm.player_combat_units[0].global_position.x
+	var cam_x_start: float = main.battlefield.camera.position.x
+
+	# March party into Block 1 Encounter Trigger
+	for _m1 in range(45):
+		bm._process(0.05)
+		main.battlefield._process(0.05)
+	_assert(bm.pve_controller.wave_state == PveEncounterController.WaveState.IN_COMBAT and bm.enemy_combat_units.size() == 15, "T03-02: Crossing Block 1 Encounter Trigger spawned Wave 1 (15 Slimes)")
+	_assert(bm.player_combat_units[0].global_position.x > start_x_b1 + 100.0, "T03-02: Party marched smoothly into Block 1 without teleporting")
+
+	# Defeat Block 1 -> Party enters TRAVEL toward Block 2 (no teleport!)
+	var pos_after_b1: float = bm.player_combat_units[0].global_position.x
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	bm._process(0.05)
+	_assert(bm.pve_controller.is_traveling() and absf(bm.player_combat_units[0].global_position.x - pos_after_b1) < 30.0, "T03-02: Clearing Block 1 starts continuous TRAVEL toward Block 2 (NO teleport)")
+
+	# March across Block 1->2 gap (~2-3s) & verify horizontal Camera Scroll + Block 2 spawn!
+	for _m2 in range(180):
+		bm._process(0.05)
+		main.battlefield._process(0.05)
+		if bm.pve_controller.wave_state == PveEncounterController.WaveState.IN_COMBAT:
+			break
+	_assert(bm.pve_controller.get_display_wave_number() == 2 and bm.enemy_combat_units.size() == 10, "T03-02: Party arrived at Block 2 Encounter Trigger and spawned Wave 2 (10 enemies)")
+	_assert(main.battlefield.camera.position.x > cam_x_start + 300.0, "T03-02: Camera2D scrolled horizontally following Party across Continuous Battlefield")
+
+	# Clear Block 2 -> March to Block 3 Wide Boss Arena -> Clear Block 3 -> VICTORY!
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	bm._process(0.05)
+	for _m3 in range(220):
+		bm._process(0.05)
+		main.battlefield._process(0.05)
+		if bm.pve_controller.wave_state == PveEncounterController.WaveState.IN_COMBAT:
+			break
+	_assert(bm.pve_controller.get_display_wave_number() == 3 and bm.enemy_combat_units.size() == 7, "T03-02: Party arrived at Block 3 Wide Boss Arena and spawned Wave 3 (7 enemies)")
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY and bm.pve_controller.wave_cleared_count == 3, "T03-02: Continuous Adventure Stage 'Slime Adventure' cleared all 3 Blocks cleanly!")
+	main._on_return_to_party()
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

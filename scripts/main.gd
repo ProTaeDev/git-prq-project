@@ -130,6 +130,7 @@ func _on_start_battle(stage: StageData, _game_mode: CombatEnums.GameMode) -> voi
 	_active_pve_single_wave = -1
 	_active_test_enemy_set_dict.clear()
 	battle_manager.clear_enemy_set_override()
+	battlefield.reset_world_bounds()
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
 	pre_battle_ui.visible = false
@@ -170,6 +171,17 @@ func _on_play_pve_stage(stage_dict: Dictionary, single_wave_index: int = -1) -> 
 	if not bool(res.get("ok", false)):
 		battle_ui.visible = false
 		pre_battle_ui.visible = true
+		battlefield.reset_world_bounds()
+	else:
+		var layout: Dictionary = res.get("layout", {})
+		var wmin: float = float(layout.get("world_min_x", -540.0))
+		var wmax: float = float(layout.get("world_max_x", 540.0))
+		var snap_x: float = (wmin + 576.0) if (wmax - wmin) > 1120.0 else ((wmin + wmax) * 0.5)
+		if single_wave_index >= 0 and battle_manager.pve_controller != null:
+			var blk := battle_manager.pve_controller.get_active_block()
+			if not blk.is_empty():
+				snap_x = float(blk["start_x"]) + 520.0
+		battlefield.set_continuous_world_bounds(wmin, wmax, battle_manager.player_combat_units, snap_x)
 
 func _on_retry_battle() -> void:
 	if not _active_pve_stage_dict.is_empty():
@@ -193,6 +205,7 @@ func _on_return_to_party() -> void:
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
 	battle_manager.clear_enemy_set_override()
+	battlefield.reset_world_bounds()
 	battle_manager.stop_to_pre_battle()
 	battle_ui.visible = false
 	pre_battle_ui.visible = true

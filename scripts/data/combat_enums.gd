@@ -65,6 +65,34 @@ enum SpawnFormation {
 	MANUAL,
 }
 
+enum StageType {
+	ADVENTURE,
+	EXP_FARM,
+	MONEY_FARM,
+}
+
+enum ClearCondition {
+	DEFEAT_ALL,
+	TIME_UP,
+}
+
+enum RewardType {
+	CUSTOM,
+	EXP,
+	MONEY,
+}
+
+enum ScoreMetric {
+	CLEAR_TIME,
+	ENEMY_KILLS,
+	TOTAL_DAMAGE,
+}
+
+enum HPMode {
+	NORMAL,
+	INFINITE,
+}
+
 enum SkillCategory {
 	EX,
 	BASIC,
@@ -82,6 +110,7 @@ enum TargetingType {
 
 enum AIState {
 	IDLE,
+	TRAVEL,
 	ADVANCE,
 	ACQUIRE_TARGET,
 	MOVE,
@@ -238,3 +267,29 @@ static func spawn_formation_name(f: SpawnFormation) -> String:
 		SpawnFormation.RANDOM: return "Random"
 		SpawnFormation.MANUAL: return "Manual"
 		_: return "Clustered"
+
+static func stage_type_name(t: StageType) -> String:
+	match t:
+		StageType.ADVENTURE: return "Adventure"
+		StageType.EXP_FARM: return "EXP Farm"
+		StageType.MONEY_FARM: return "Money Farm"
+		_: return "Adventure"
+
+static func clear_condition_name(c: ClearCondition) -> String:
+	match c:
+		ClearCondition.DEFEAT_ALL: return "Defeat All"
+		ClearCondition.TIME_UP: return "Time Up"
+		_: return "Defeat All"
+
+static func reward_type_name(r: RewardType) -> String:
+	match r:
+		RewardType.EXP: return "Character EXP"
+		RewardType.MONEY: return "Money"
+		_: return "Custom"
+
+static func score_metric_name(m: ScoreMetric) -> String:
+	match m:
+		ScoreMetric.CLEAR_TIME: return "Clear Time"
+		ScoreMetric.ENEMY_KILLS: return "Enemy Kills"
+		ScoreMetric.TOTAL_DAMAGE: return "Total Damage"
+		_: return "Clear Time"

@@ -34,9 +34,13 @@ var _del_btn: Button
 var _play_btn: Button
 
 var _name_input: LineEdit
+var _stage_type_opt: OptionButton
 var _desc_input: LineEdit
 var _dur_input: LineEdit
 var _px_input: LineEdit
+var _cont_blocks_chk: CheckBox
+var _block_gap_input: LineEdit
+var _travel_spd_input: LineEdit
 var _co_hp_chk: CheckBox
 var _co_cost_chk: CheckBox
 var _co_revive_chk: CheckBox
@@ -171,22 +175,52 @@ func _build_ui() -> void:
 
 	# General Row
 	var g1 := HBoxContainer.new(); g1.add_theme_constant_override("separation", 8); rv.add_child(g1)
-	g1.add_child(_lbl("Stage Name:")); _name_input = LineEdit.new(); _name_input.custom_minimum_size = Vector2(200, 26)
+	g1.add_child(_lbl("Stage Name:")); _name_input = LineEdit.new(); _name_input.custom_minimum_size = Vector2(180, 26)
 	_name_input.text_changed.connect(func(v: String): _working_stage["stage_name"] = v; _mark_unsaved()); g1.add_child(_name_input)
+	g1.add_child(_lbl("Type:"))
+	_stage_type_opt = OptionButton.new(); _stage_type_opt.custom_minimum_size = Vector2(114, 26)
+	for st_t in [CombatEnums.StageType.ADVENTURE, CombatEnums.StageType.EXP_FARM, CombatEnums.StageType.MONEY_FARM]:
+		_stage_type_opt.add_item(CombatEnums.stage_type_name(st_t), int(st_t))
+	_stage_type_opt.item_selected.connect(func(sel: int):
+		_working_stage["stage_type"] = _stage_type_opt.get_item_id(sel)
+		_mark_unsaved()
+	); g1.add_child(_stage_type_opt)
 	g1.add_child(_lbl("Desc:")); _desc_input = LineEdit.new(); _desc_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_desc_input.text_changed.connect(func(v: String): _working_stage["description"] = v; _mark_unsaved()); g1.add_child(_desc_input)
-	g1.add_child(_lbl("Timer(s):")); _dur_input = LineEdit.new(); _dur_input.custom_minimum_size = Vector2(54, 26)
+	g1.add_child(_lbl("Timer(s):")); _dur_input = LineEdit.new(); _dur_input.custom_minimum_size = Vector2(52, 26)
 	_dur_input.text_changed.connect(func(v: String):
 		if v.strip_edges().is_valid_float():
-			_working_stage["battle_duration"] = maxf(30.0, float(v.strip_edges()))
+			_working_stage["battle_duration"] = maxf(15.0, float(v.strip_edges()))
 			_mark_unsaved()
 	); g1.add_child(_dur_input)
-	g1.add_child(_lbl("Player X:")); _px_input = LineEdit.new(); _px_input.custom_minimum_size = Vector2(58, 26)
+	g1.add_child(_lbl("Player X:")); _px_input = LineEdit.new(); _px_input.custom_minimum_size = Vector2(56, 26)
 	_px_input.text_changed.connect(func(v: String):
 		if v.strip_edges().is_valid_float():
 			_working_stage["player_spawn_x"] = float(v.strip_edges())
 			_mark_unsaved()
 	); g1.add_child(_px_input)
+
+	# Continuous Battlefield & Travel Row (T03-02)
+	var bf_row := HBoxContainer.new(); bf_row.add_theme_constant_override("separation", 10); rv.add_child(bf_row)
+	_cont_blocks_chk = CheckBox.new(); _cont_blocks_chk.text = "Continuous Battle Blocks (Scroll Camera + Party Travel)"
+	_cont_blocks_chk.toggled.connect(func(on: bool):
+		_working_stage["use_continuous_blocks"] = on
+		_mark_unsaved(); _rebuild_waves_list()
+	); bf_row.add_child(_cont_blocks_chk)
+	bf_row.add_child(_lbl("Block Gap(px):"))
+	_block_gap_input = LineEdit.new(); _block_gap_input.custom_minimum_size = Vector2(56, 24)
+	_block_gap_input.text_changed.connect(func(v: String):
+		if v.strip_edges().is_valid_float():
+			_working_stage["block_spacing"] = maxf(0.0, float(v.strip_edges()))
+			_mark_unsaved(); _rebuild_waves_list()
+	); bf_row.add_child(_block_gap_input)
+	bf_row.add_child(_lbl("Travel Spd:"))
+	_travel_spd_input = LineEdit.new(); _travel_spd_input.custom_minimum_size = Vector2(46, 24)
+	_travel_spd_input.text_changed.connect(func(v: String):
+		if v.strip_edges().is_valid_float():
+			_working_stage["party_travel_speed"] = maxf(0.5, float(v.strip_edges()))
+			_mark_unsaved()
+	); bf_row.add_child(_travel_spd_input)
 
 	# Carry Over Rules Row
 	var co_panel := _make_panel(Color(0.13, 0.11, 0.20, 0.94), Color("#463865"))
@@ -266,9 +300,14 @@ func _refresh_editor() -> void:
 	_add_wave_btn.disabled = not editable
 
 	_name_input.text = str(_working_stage.get("stage_name", "")); _name_input.editable = editable
+	var st_t_idx := _stage_type_opt.get_item_index(int(_working_stage.get("stage_type", 0)))
+	_stage_type_opt.select(maxi(0, st_t_idx)); _stage_type_opt.disabled = not editable
 	_desc_input.text = str(_working_stage.get("description", "")); _desc_input.editable = editable
 	_dur_input.text = "%.0f" % float(_working_stage.get("battle_duration", 180.0)); _dur_input.editable = editable
 	_px_input.text = "%.0f" % float(_working_stage.get("player_spawn_x", -335.0)); _px_input.editable = editable
+	_cont_blocks_chk.button_pressed = bool(_working_stage.get("use_continuous_blocks", false)); _cont_blocks_chk.disabled = not editable
+	_block_gap_input.text = "%.0f" % float(_working_stage.get("block_spacing", 480.0)); _block_gap_input.editable = editable
+	_travel_spd_input.text = "%.1f" % float(_working_stage.get("party_travel_speed", 2.3)); _travel_spd_input.editable = editable
 
 	var co: Dictionary = _working_stage.get("carry_over", StageConfigManager.default_carry_over())
 	_co_hp_chk.button_pressed = bool(co.get("hp_carry_over", true)); _co_hp_chk.disabled = not editable
@@ -298,6 +337,8 @@ func _rebuild_waves_list() -> void:
 	var editable := _is_editable()
 	var waves: Array = _working_stage.get("waves", [])
 	var all_sets := enemy_set_manager.get_all_sets()
+	var layout := StageConfigManager.compute_battlefield_layout(_working_stage)
+	var layout_blocks: Array = layout.get("blocks", [])
 
 	for idx in range(waves.size()):
 		var w: Dictionary = waves[idx]
@@ -387,14 +428,23 @@ func _rebuild_waves_list() -> void:
 		comp_l.add_theme_font_size_override("font_size", 10); comp_l.add_theme_color_override("font_color", Color("#A7E0CB") if not es_cur.is_empty() else Color("#FF7B7B"))
 		r2.add_child(comp_l)
 
-		r2.add_child(_lbl("Spawn Delay:"))
-		var sd_in := LineEdit.new(); sd_in.text = "%.1f" % float(w.get("spawn_delay", 0.0)); sd_in.custom_minimum_size = Vector2(44, 22); sd_in.editable = editable
+		r2.add_child(_lbl("Block W:"))
+		var bw_in := LineEdit.new(); bw_in.text = "%.0f" % float(w.get("block_width", 1200.0)); bw_in.custom_minimum_size = Vector2(54, 22); bw_in.editable = editable
+		bw_in.text_changed.connect(func(v: String):
+			if v.strip_edges().is_valid_float():
+				waves[w_idx]["block_width"] = maxf(960.0, float(v.strip_edges())); _mark_unsaved()
+		); r2.add_child(bw_in)
+		if idx < layout_blocks.size():
+			var lb: Dictionary = layout_blocks[idx]
+			r2.add_child(_lbl("[X:%.0f..%.0f]" % [float(lb["start_x"]), float(lb["end_x"])]))
+		r2.add_child(_lbl("Delay:"))
+		var sd_in := LineEdit.new(); sd_in.text = "%.1f" % float(w.get("spawn_delay", 0.0)); sd_in.custom_minimum_size = Vector2(40, 22); sd_in.editable = editable
 		sd_in.text_changed.connect(func(v: String):
 			if v.strip_edges().is_valid_float():
 				waves[w_idx]["spawn_delay"] = maxf(0.0, float(v.strip_edges())); _mark_unsaved()
 		); r2.add_child(sd_in)
 		r2.add_child(_lbl("Trans:"))
-		var td_in := LineEdit.new(); td_in.text = "%.1f" % float(w.get("transition_delay", 1.5)); td_in.custom_minimum_size = Vector2(44, 22); td_in.editable = editable
+		var td_in := LineEdit.new(); td_in.text = "%.1f" % float(w.get("transition_delay", 1.5)); td_in.custom_minimum_size = Vector2(40, 22); td_in.editable = editable
 		td_in.text_changed.connect(func(v: String):
 			if v.strip_edges().is_valid_float():
 				waves[w_idx]["transition_delay"] = maxf(0.0, float(v.strip_edges())); _mark_unsaved()

@@ -26,14 +26,30 @@ func _draw() -> void:
 	if battle_manager == null or config == null:
 		return
 
-	# 1) Show Spawn Positions & Spawn Zones
+	# 1) Show Spawn Positions, Battle Block Boundaries, Encounter Triggers & Battlefield Bounds
 	if show_spawn_positions:
-		var zones := ["FRONT", "MIDDLE", "BACK"]
-		var z_cols := [Color(0.3, 0.85, 0.65, 0.14), Color(0.9, 0.72, 0.25, 0.12), Color(0.88, 0.38, 0.48, 0.12)]
-		for i in range(zones.size()):
-			var r: Rect2 = EnemySetManager.get_spawn_zone_rect(zones[i], config)
-			draw_rect(r, z_cols[i])
-			draw_rect(r, Color(z_cols[i].r, z_cols[i].g, z_cols[i].b, 0.55), false, 1.5)
+		var has_blocks: bool = (battle_manager.pve_controller != null and battle_manager.pve_controller.active and not battle_manager.pve_controller.layout_data.is_empty())
+		if has_blocks:
+			var layout: Dictionary = battle_manager.pve_controller.layout_data
+			var wmin: float = float(layout.get("world_min_x", config.arena_min_x))
+			var wmax: float = float(layout.get("world_max_x", config.arena_max_x))
+			draw_rect(Rect2(wmin, config.arena_min_y, wmax - wmin, config.arena_max_y - config.arena_min_y), Color(0.55, 0.45, 0.85, 0.55), false, 2.5)
+			for blk in layout.get("blocks", []):
+				var bsx: float = float(blk["start_x"])
+				var bex: float = float(blk["end_x"])
+				var btx: float = float(blk["encounter_trigger_x"])
+				draw_rect(Rect2(bsx, config.arena_min_y, bex - bsx, config.arena_max_y - config.arena_min_y), Color(0.25, 0.72, 0.58, 0.08))
+				draw_rect(Rect2(bsx, config.arena_min_y, bex - bsx, config.arena_max_y - config.arena_min_y), Color(0.35, 0.90, 0.72, 0.65), false, 2.0)
+				# Encounter Trigger vertical line (Amber)
+				draw_line(Vector2(btx, config.arena_min_y - 16.0), Vector2(btx, config.arena_max_y + 16.0), Color("#F5C249"), 2.5)
+				draw_circle(Vector2(btx, config.arena_min_y - 18.0), 6.0, Color("#F5C249"))
+		else:
+			var zones := ["FRONT", "MIDDLE", "BACK"]
+			var z_cols := [Color(0.3, 0.85, 0.65, 0.14), Color(0.9, 0.72, 0.25, 0.12), Color(0.88, 0.38, 0.48, 0.12)]
+			for i in range(zones.size()):
+				var r: Rect2 = EnemySetManager.get_spawn_zone_rect(zones[i], config)
+				draw_rect(r, z_cols[i])
+				draw_rect(r, Color(z_cols[i].r, z_cols[i].g, z_cols[i].b, 0.55), false, 1.5)
 		if battle_manager.pve_controller != null:
 			for sp in battle_manager.pve_controller.last_spawn_positions:
 				draw_circle(sp, 8.0, Color(0.35, 0.95, 0.75, 0.35))
