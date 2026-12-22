@@ -7,6 +7,7 @@ var registry: GameDataRegistry
 var party_setup: PartySetupManager
 var enemy_preset_manager: EnemyPresetManager
 var character_config_manager: CharacterConfigManager
+var character_artwork_manager: CharacterArtworkManager
 var enemy_config_manager: EnemyConfigManager
 var enemy_set_manager: EnemySetManager
 var stage_config_manager: StageConfigManager
@@ -33,6 +34,9 @@ func _ready() -> void:
 
 	character_config_manager = CharacterConfigManager.new()
 	character_config_manager.load_all_into_registry(registry)
+
+	character_artwork_manager = CharacterArtworkManager.new()
+	character_artwork_manager.load_manifest()
 
 	enemy_config_manager = EnemyConfigManager.new()
 	enemy_config_manager.load_all_into_registry(registry)
@@ -91,6 +95,7 @@ func _ready() -> void:
 	battle_ui.name = "BattleUI"
 	ui_layer.add_child(battle_ui)
 	battle_ui.setup(battle_manager, battlefield)
+	battle_ui.set_artwork_manager(character_artwork_manager)
 	battle_ui.set_pve_debug_overlay(pve_debug_overlay)
 	battle_ui.visible = false
 	battle_ui.retry_requested.connect(_on_retry_battle)
@@ -105,7 +110,7 @@ func _ready() -> void:
 	pre_battle_ui.start_battle_requested.connect(_on_start_battle)
 	pre_battle_ui.test_enemy_set_requested.connect(_on_test_enemy_set)
 	pre_battle_ui.play_pve_stage_requested.connect(_on_play_pve_stage)
-	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager, enemy_config_manager, enemy_set_manager, stage_config_manager)
+	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager, enemy_config_manager, enemy_set_manager, stage_config_manager, character_artwork_manager)
 
 func _on_stage_selected(stage: StageData) -> void:
 	_current_stage = stage

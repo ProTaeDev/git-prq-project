@@ -15,6 +15,7 @@ signal bgm_seek_end_requested()
 
 var battle_manager: BattleManager
 var battlefield: Battlefield2D
+var artwork_manager: CharacterArtworkManager = null
 
 var _stage_label: Label
 var _timer_label: Label
@@ -754,6 +755,9 @@ func _build_ui() -> void:
 
 	_build_pve_wave_hud()
 
+func set_artwork_manager(p_art_mgr: CharacterArtworkManager) -> void:
+	artwork_manager = p_art_mgr
+
 func show_for_battle(stage: StageData) -> void:
 	visible = true
 	_result_overlay.visible = false
@@ -1077,29 +1081,40 @@ func _on_hand_updated(hand: Array, next_card: SkillCardManager.CardEntry) -> voi
 		hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		btn.add_child(hbox)
 
-		# Character Color Icon Badge
-		var icon_panel := PanelContainer.new()
-		icon_panel.custom_minimum_size = Vector2(44, 44)
-		icon_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		icon_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var icon_st := StyleBoxFlat.new()
-		icon_st.bg_color = entry.unit_data.primary_color
-		icon_st.set_border_width_all(3)
-		icon_st.border_color = entry.unit_data.secondary_color
-		icon_st.set_corner_radius_all(22)
-		icon_panel.add_theme_stylebox_override("panel", icon_st)
-		hbox.add_child(icon_panel)
+		# Character Color Icon Badge OR T03-06 Skill Card (1:1) Artwork!
+		var sk_card_tex: Texture2D = artwork_manager.get_slot_texture(entry.unit_data.unit_id, "skill_card", entry.unit_data.get_asset_character_id()) if artwork_manager != null else null
+		if sk_card_tex != null:
+			var sk_tr := TextureRect.new()
+			sk_tr.texture = sk_card_tex
+			sk_tr.custom_minimum_size = Vector2(44, 44) # Exact 1:1 Skill Card ratio
+			sk_tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			sk_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			sk_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			sk_tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hbox.add_child(sk_tr)
+		else:
+			var icon_panel := PanelContainer.new()
+			icon_panel.custom_minimum_size = Vector2(44, 44)
+			icon_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			icon_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var icon_st := StyleBoxFlat.new()
+			icon_st.bg_color = entry.unit_data.primary_color
+			icon_st.set_border_width_all(3)
+			icon_st.border_color = entry.unit_data.secondary_color
+			icon_st.set_corner_radius_all(22)
+			icon_panel.add_theme_stylebox_override("panel", icon_st)
+			hbox.add_child(icon_panel)
 
-		var icon_lbl := Label.new()
-		icon_lbl.text = entry.unit_data.display_name.left(2).to_upper()
-		icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		icon_lbl.add_theme_font_size_override("font_size", 14)
-		icon_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
-		icon_lbl.add_theme_color_override("font_outline_color", Color("#1C1924"))
-		icon_lbl.add_theme_constant_override("outline_size", 4)
-		icon_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon_panel.add_child(icon_lbl)
+			var icon_lbl := Label.new()
+			icon_lbl.text = entry.unit_data.display_name.left(2).to_upper()
+			icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			icon_lbl.add_theme_font_size_override("font_size", 14)
+			icon_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+			icon_lbl.add_theme_color_override("font_outline_color", Color("#1C1924"))
+			icon_lbl.add_theme_constant_override("outline_size", 4)
+			icon_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			icon_panel.add_child(icon_lbl)
 
 		# Text details
 		var info_vbox := VBoxContainer.new()
@@ -1235,9 +1250,18 @@ func _on_skill_scene_started(caster: Node, skill: SkillData, _duration: float) -
 		port_st.bg_color = u.primary_color
 		port_st.border_color = u.secondary_color
 
-	# Show full anime EX Cut-in portrait on the left when configured (e.g. Nazuna Shepherd's Arc)
+	# Show T03-06 EX Skill Artwork (16:9) first, else built-in ex_cutin_texture_path, else clean Placeholder!
 	var has_cutin_art := false
-	if not u.ex_cutin_texture_path.is_empty() and ResourceLoader.exists(u.ex_cutin_texture_path):
+	var custom_ex_tex: Texture2D = artwork_manager.get_slot_texture(u.unit_id, "ex_skill_artwork", u.get_asset_character_id()) if artwork_manager != null else null
+	if custom_ex_tex != null:
+		_skill_scene_art.texture = custom_ex_tex
+		_skill_scene_art.visible = true
+		_skill_scene_portrait.visible = false
+		_skill_scene_strip.anchor_left = 0.24
+		_skill_scene_strip.anchor_top = 0.20
+		_skill_scene_strip.anchor_bottom = 0.44
+		has_cutin_art = true
+	elif not u.ex_cutin_texture_path.is_empty() and ResourceLoader.exists(u.ex_cutin_texture_path):
 		var tex := ResourceLoader.load(u.ex_cutin_texture_path) as Texture2D
 		if tex != null:
 			_skill_scene_art.texture = tex

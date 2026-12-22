@@ -8,6 +8,7 @@ extends Control
 
 signal library_changed()
 signal character_applied(unit: UnitData)
+signal artwork_changed(character_id: String)
 
 enum LibraryFilter { ALL, ORIGINAL, CUSTOM }
 
@@ -15,6 +16,7 @@ var registry: GameDataRegistry
 var config_manager: CharacterConfigManager
 var party_setup: PartySetupManager
 var preset_manager: EnemyPresetManager
+var artwork_manager: CharacterArtworkManager = null
 
 var _filter: LibraryFilter = LibraryFilter.ALL
 var _selected_unit: UnitData = null ## Actual registry UnitData (Original or Custom)
@@ -55,14 +57,22 @@ var _import_text: TextEdit
 var _export_overlay: Control
 var _export_path_lbl: Label
 var _export_text: TextEdit
+var _artwork_slots_ui: Dictionary = {} ## slot_key -> { tex_rect, info_lbl, warn_lbl, path_input, remove_btn }
+var _art_file_dialog: FileDialog
+var _pending_art_slot_key: String = ""
 
 func setup(
 	p_registry: GameDataRegistry,
 	p_config_manager: CharacterConfigManager,
 	p_party_setup: PartySetupManager,
-	p_preset_manager: EnemyPresetManager
+	p_preset_manager: EnemyPresetManager,
+	p_artwork_manager: CharacterArtworkManager = null
 ) -> void:
 	registry = p_registry
+	config_manager = p_config_manager
+	party_setup = p_party_setup
+	preset_manager = p_preset_manager
+	artwork_manager = p_artwork_manager if p_artwork_manager != null else CharacterArtworkManager.new()
 	config_manager = p_config_manager
 	party_setup = p_party_setup
 	preset_manager = p_preset_manager
@@ -430,6 +440,106 @@ func _build_editor_form() -> void:
 	_add_num_field(ex_grid, "Recovery Time (s)", "ex_recov_time")
 	_add_num_field(ex_grid, "Status Duration (s)", "ex_status_dur")
 
+	# --- SECTION 4 (T03-06): CHARACTER ARTWORK (4 SLOTS — Works for Original & Custom Characters!) ---
+	_add_section_header("Character Artwork (T03-06 — 4 Slots per Character ID, Graceful Placeholder Fallback)")
+	_artwork_slots_ui.clear()
+	var art_grid := GridContainer.new()
+	art_grid.columns = 2
+	art_grid.add_theme_constant_override("h_separation", 10)
+	art_grid.add_theme_constant_override("v_separation", 8)
+	_form_vbox.add_child(art_grid)
+
+	for spec in CharacterArtworkManager.SLOT_SPECS:
+		var skey: String = str(spec["key"])
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var cst := StyleBoxFlat.new()
+		cst.bg_color = Color(0.14, 0.12, 0.21, 0.94)
+		cst.set_border_width_all(1)
+		cst.border_color = Color("#463963")
+		cst.set_corner_radius_all(6)
+		cst.set_content_margin_all(8)
+		card.add_theme_stylebox_override("panel", cst)
+		art_grid.add_child(card)
+
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		card.add_child(h)
+
+		var prev_box := PanelContainer.new()
+		var pv_sz: Vector2 = spec["preview_size"]
+		prev_box.custom_minimum_size = pv_sz
+		var pst := StyleBoxFlat.new()
+		pst.bg_color = Color(0.08, 0.07, 0.12, 0.95)
+		pst.set_border_width_all(1)
+		pst.border_color = Color("#5B4A80")
+		prev_box.add_theme_stylebox_override("panel", pst)
+		h.add_child(prev_box)
+
+		var tr := TextureRect.new()
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.custom_minimum_size = pv_sz
+		prev_box.add_child(tr)
+
+		var rv := VBoxContainer.new()
+		rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rv.add_theme_constant_override("separation", 3)
+		h.add_child(rv)
+
+		var t_lbl := Label.new()
+		t_lbl.text = "%s  (Rec: %d×%d • %s)" % [str(spec["label"]), int(spec["rec_w"]), int(spec["rec_h"]), str(spec["ratio_label"])]
+		t_lbl.add_theme_font_size_override("font_size", 11)
+		t_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+		rv.add_child(t_lbl)
+
+		var info_l := Label.new()
+		info_l.text = "Placeholder Active (No Image)"
+		info_l.add_theme_font_size_override("font_size", 10)
+		info_l.add_theme_color_override("font_color", Color("#A9A2BD"))
+		rv.add_child(info_l)
+
+		var warn_l := Label.new()
+		warn_l.text = ""
+		warn_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		warn_l.add_theme_font_size_override("font_size", 10)
+		warn_l.add_theme_color_override("font_color", Color("#FFB84D"))
+		warn_l.visible = false
+		rv.add_child(warn_l)
+
+		var p_in := LineEdit.new()
+		p_in.placeholder_text = "Image path (.png / .jpg / .webp)..."
+		p_in.custom_minimum_size = Vector2(0, 24)
+		p_in.add_theme_font_size_override("font_size", 10)
+		rv.add_child(p_in)
+
+		var brow := HBoxContainer.new()
+		brow.add_theme_constant_override("separation", 4)
+		rv.add_child(brow)
+
+		var sel_b := Button.new(); sel_b.text = "Browse"; sel_b.custom_minimum_size = Vector2(58, 22); sel_b.add_theme_font_size_override("font_size", 10)
+		sel_b.pressed.connect(func(): _on_browse_artwork(skey))
+		brow.add_child(sel_b)
+
+		var app_b := Button.new(); app_b.text = "Apply"; app_b.custom_minimum_size = Vector2(52, 22); app_b.add_theme_font_size_override("font_size", 10)
+		app_b.pressed.connect(func(): _on_apply_artwork_path(skey, p_in.text))
+		brow.add_child(app_b)
+
+		var rm_b := Button.new(); rm_b.text = "Remove"; rm_b.custom_minimum_size = Vector2(58, 22); rm_b.add_theme_font_size_override("font_size", 10)
+		rm_b.pressed.connect(func(): _on_remove_artwork(skey))
+		brow.add_child(rm_b)
+
+		_artwork_slots_ui[skey] = {
+			"tex_rect": tr, "info_lbl": info_l, "warn_lbl": warn_l, "path_input": p_in, "remove_btn": rm_b
+		}
+
+	_art_file_dialog = FileDialog.new()
+	_art_file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_art_file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_art_file_dialog.filters = PackedStringArray(["*.png, *.jpg, *.jpeg, *.webp ; Image Files"])
+	_art_file_dialog.file_selected.connect(_on_art_file_selected)
+	add_child(_art_file_dialog)
+
 func _add_section_header(txt: String) -> void:
 	var lbl := Label.new()
 	lbl.text = txt
@@ -679,6 +789,66 @@ func _populate_form_from_working() -> void:
 
 	_has_unsaved = false
 	_unsaved_lbl.visible = false
+	_refresh_artwork_slots_ui()
+
+func _refresh_artwork_slots_ui() -> void:
+	if artwork_manager == null or _working_unit == null:
+		return
+	var cid: String = _working_unit.unit_id
+	var base_id: String = _working_unit.get_asset_character_id()
+	for spec in CharacterArtworkManager.SLOT_SPECS:
+		var skey: String = str(spec["key"])
+		if not _artwork_slots_ui.has(skey):
+			continue
+		var ui: Dictionary = _artwork_slots_ui[skey]
+		var info: Dictionary = artwork_manager.get_slot_info(cid, skey, base_id)
+		var tr: TextureRect = ui["tex_rect"]
+		var info_l: Label = ui["info_lbl"]
+		var warn_l: Label = ui["warn_lbl"]
+		var p_in: LineEdit = ui["path_input"]
+		var rm_b: Button = ui["remove_btn"]
+		tr.texture = info["texture"]
+		p_in.text = str(info["path"])
+		if bool(info["has_artwork"]):
+			info_l.text = "Actual: %d×%d  |  %s" % [int(info["actual_w"]), int(info["actual_h"]), "Ratio OK" if bool(info["aspect_ok"]) else "Aspect Mismatch"]
+			info_l.add_theme_color_override("font_color", Color("#67D6A3") if bool(info["aspect_ok"]) else Color("#FFB84D"))
+			rm_b.disabled = false
+		else:
+			info_l.text = "Placeholder Active (No Image)"
+			info_l.add_theme_color_override("font_color", Color("#A9A2BD"))
+			rm_b.disabled = true
+		var wtxt: String = str(info["warning"])
+		warn_l.text = wtxt
+		warn_l.visible = not wtxt.is_empty()
+
+func _on_browse_artwork(slot_key: String) -> void:
+	_pending_art_slot_key = slot_key
+	if _art_file_dialog != null:
+		_art_file_dialog.popup_centered(Vector2i(760, 480))
+
+func _on_art_file_selected(file_path: String) -> void:
+	if not _pending_art_slot_key.is_empty():
+		_on_apply_artwork_path(_pending_art_slot_key, file_path)
+
+func _on_apply_artwork_path(slot_key: String, file_path: String) -> void:
+	if artwork_manager == null or _working_unit == null:
+		return
+	var res: Dictionary = artwork_manager.set_slot_artwork(_working_unit.unit_id, slot_key, file_path)
+	if bool(res.get("ok", false)):
+		_refresh_artwork_slots_ui()
+		artwork_changed.emit(_working_unit.unit_id)
+		var w: String = str(res.get("warning", ""))
+		_set_status("Artwork updated (%dx%d). %s" % [int(res["width"]), int(res["height"]), w], false)
+	else:
+		_set_status(str(res.get("error", "Failed to assign artwork.")), true)
+
+func _on_remove_artwork(slot_key: String) -> void:
+	if artwork_manager == null or _working_unit == null:
+		return
+	artwork_manager.remove_slot_artwork(_working_unit.unit_id, slot_key)
+	_refresh_artwork_slots_ui()
+	artwork_changed.emit(_working_unit.unit_id)
+	_set_status("Removed artwork for '%s' (reverted to Placeholder)." % slot_key, false)
 
 func _select_option_by_id(opt: OptionButton, id_val: int) -> void:
 	var idx := opt.get_item_index(id_val)

@@ -1386,5 +1386,58 @@ func _run_tests() -> void:
 	bm.config.enable_ex_skill_scene = true
 	main._on_return_to_party()
 
+	# --- T03-06: Player Editor — Character Artwork Integration (4 Slots, Aspect Validation, Persistence & UI Fallback) ---
+	var test_art_dir := "user://character_artwork_smoke_test"
+	var art_mgr := CharacterArtworkManager.new(test_art_dir)
+	var sample_specs := {
+		"hero_pose": Vector2i(120, 180),          # 2:3
+		"hero_card_selector": Vector2i(128, 160), # 4:5
+		"ex_skill_artwork": Vector2i(160, 90),    # 16:9
+		"skill_card": Vector2i(128, 128),         # 1:1
+	}
+	var sample_paths: Dictionary = {}
+	for skey in sample_specs.keys():
+		var sz: Vector2i = sample_specs[skey]
+		var img := Image.create(sz.x, sz.y, false, Image.FORMAT_RGBA8)
+		img.fill(Color("#25966B"))
+		var spath: String = ProjectSettings.globalize_path(test_art_dir.path_join("tmp_%s.png" % skey))
+		img.save_png(spath)
+		sample_paths[skey] = spath
+
+	# 1) Assign all 4 slots to 'mk09' with matching aspect ratios -> All pass validation cleanly!
+	for skey in sample_specs.keys():
+		var set_r: Dictionary = art_mgr.set_slot_artwork("mk09", skey, str(sample_paths[skey]))
+		_assert(bool(set_r.get("ok", false)) and bool(set_r.get("aspect_ok", false)), "T03-06: Assigned valid artwork to '%s' (%dx%d, Aspect OK)" % [skey, int(set_r["width"]), int(set_r["height"])])
+
+	# 2) Test Aspect Ratio Mismatch Warning (1:1 image into 2:3 hero_pose slot)
+	var mis_r: Dictionary = art_mgr.set_slot_artwork("mk09", "hero_pose", str(sample_paths["skill_card"]))
+	_assert(bool(mis_r.get("ok", false)) and not bool(mis_r.get("aspect_ok", true)) and "Aspect mismatch" in str(mis_r.get("warning", "")), "T03-06: Aspect Ratio Mismatch Warning triggered cleanly for 1:1 image in 2:3 Hero Pose slot")
+	# Replace back with matching 2:3 image
+	var rep_r: Dictionary = art_mgr.set_slot_artwork("mk09", "hero_pose", str(sample_paths["hero_pose"]))
+	_assert(bool(rep_r.get("ok", false)) and bool(rep_r.get("aspect_ok", false)), "T03-06: Replace Artwork updated slot cleanly back to 2:3")
+
+	# 3) Persistence across simulated Restart (new CharacterArtworkManager loads manifest JSON!)
+	var art_mgr2 := CharacterArtworkManager.new(test_art_dir)
+	art_mgr2.load_manifest()
+	_assert(art_mgr2.get_slot_texture("mk09", "hero_pose") != null and art_mgr2.get_slot_texture("mk09", "hero_card_selector") != null and art_mgr2.get_slot_texture("mk09", "ex_skill_artwork") != null and art_mgr2.get_slot_texture("mk09", "skill_card") != null, "T03-06: All 4 Artwork Slots persisted and reloaded across restart cleanly")
+
+	# 4) Verify CharacterEditorModal renders all 4 slots + PreBattleUI & BattleUI integration + Graceful Placeholder fallback on Remove!
+	pb_ui._char_editor_modal.artwork_manager = art_mgr2
+	pb_ui.character_artwork_manager = art_mgr2
+	main.battle_ui.set_artwork_manager(art_mgr2)
+	pb_ui._open_character_editor(mk09_d)
+	_assert(pb_ui._char_editor_modal.visible and pb_ui._char_editor_modal._artwork_slots_ui.size() == 4, "T03-06: Character Editor displays all 4 Artwork Slots with live previews")
+	pb_ui._char_editor_modal.visible = false
+	pb_ui.refresh_view()
+	_assert(art_mgr2.remove_slot_artwork("mk09", "skill_card") and art_mgr2.get_slot_texture("mk09", "skill_card") == null, "T03-06: Removing artwork reverts gracefully to Placeholder without crashing")
+
+	# Cleanup test artwork files & restore main's artwork manager
+	for skey in sample_specs.keys():
+		art_mgr2.remove_slot_artwork("mk09", skey)
+		DirAccess.remove_absolute(str(sample_paths[skey]))
+	pb_ui._char_editor_modal.artwork_manager = main.character_artwork_manager
+	pb_ui.character_artwork_manager = main.character_artwork_manager
+	main.battle_ui.set_artwork_manager(main.character_artwork_manager)
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

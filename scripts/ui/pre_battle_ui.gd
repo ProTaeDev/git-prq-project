@@ -21,6 +21,7 @@ var party_setup: PartySetupManager
 var registry: GameDataRegistry
 var enemy_preset_manager: EnemyPresetManager
 var character_config_manager: CharacterConfigManager
+var character_artwork_manager: CharacterArtworkManager
 var enemy_config_manager: EnemyConfigManager
 var enemy_set_manager: EnemySetManager
 var stage_config_manager: StageConfigManager
@@ -96,13 +97,15 @@ func setup(
 	p_char_config_manager: CharacterConfigManager = null,
 	p_enemy_config_manager: EnemyConfigManager = null,
 	p_enemy_set_manager: EnemySetManager = null,
-	p_stage_config_manager: StageConfigManager = null
+	p_stage_config_manager: StageConfigManager = null,
+	p_artwork_manager: CharacterArtworkManager = null
 ) -> void:
 	config = p_config
 	party_setup = p_party_setup
 	registry = p_registry
 	enemy_preset_manager = p_preset_manager if p_preset_manager != null else EnemyPresetManager.new()
 	character_config_manager = p_char_config_manager if p_char_config_manager != null else CharacterConfigManager.new()
+	character_artwork_manager = p_artwork_manager if p_artwork_manager != null else CharacterArtworkManager.new()
 	enemy_config_manager = p_enemy_config_manager if p_enemy_config_manager != null else EnemyConfigManager.new()
 	enemy_set_manager = p_enemy_set_manager if p_enemy_set_manager != null else EnemySetManager.new()
 	stage_config_manager = p_stage_config_manager if p_stage_config_manager != null else StageConfigManager.new()
@@ -479,9 +482,10 @@ func _build_ui() -> void:
 	_char_editor_modal = CharacterEditorModal.new()
 	_char_editor_modal.name = "CharacterEditorModal"
 	add_child(_char_editor_modal)
-	_char_editor_modal.setup(registry, character_config_manager, party_setup, enemy_preset_manager)
+	_char_editor_modal.setup(registry, character_config_manager, party_setup, enemy_preset_manager, character_artwork_manager)
 	_char_editor_modal.library_changed.connect(refresh_view)
 	_char_editor_modal.character_applied.connect(func(_u: UnitData): refresh_view())
+	_char_editor_modal.artwork_changed.connect(func(_cid: String): refresh_view())
 
 	_enemy_editor_modal = EnemyEditorModal.new()
 	_enemy_editor_modal.name = "EnemyEditorModal"
@@ -644,10 +648,19 @@ func _make_skill_order_card(u: UnitData, index: int, total: int) -> PanelContain
 	top.add_theme_constant_override("separation", 8)
 	vbox.add_child(top)
 
-	var av := PortraitAvatar.new()
-	av.custom_minimum_size = Vector2(40, 40)
-	av.setup(u.primary_color, u.secondary_color, false)
-	top.add_child(av)
+	var sk_tex: Texture2D = character_artwork_manager.get_slot_texture(u.unit_id, "skill_card", u.get_asset_character_id()) if character_artwork_manager != null else null
+	if sk_tex != null:
+		var tr := TextureRect.new()
+		tr.texture = sk_tex
+		tr.custom_minimum_size = Vector2(40, 40)
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		top.add_child(tr)
+	else:
+		var av := PortraitAvatar.new()
+		av.custom_minimum_size = Vector2(40, 40)
+		av.setup(u.primary_color, u.secondary_color, false)
+		top.add_child(av)
 
 	var txt_v := VBoxContainer.new()
 	txt_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -895,11 +908,21 @@ func _make_ordered_combat_slot(u: UnitData, idx: int, filled_count: int) -> Pane
 		st.bg_color = atk_col.darkened(0.75)
 		st.border_color = atk_col
 
-		var av := PortraitAvatar.new()
-		av.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		av.custom_minimum_size = Vector2(56, 56)
-		av.setup(u.primary_color, u.secondary_color, false)
-		vbox.add_child(av)
+		var slot_tex: Texture2D = character_artwork_manager.get_slot_texture(u.unit_id, "hero_card_selector", u.get_asset_character_id()) if character_artwork_manager != null else null
+		if slot_tex != null:
+			var tr_slot := TextureRect.new()
+			tr_slot.texture = slot_tex
+			tr_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			tr_slot.custom_minimum_size = Vector2(64, 80) # Exact 4:5 Hero Card Selector ratio
+			tr_slot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr_slot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			vbox.add_child(tr_slot)
+		else:
+			var av := PortraitAvatar.new()
+			av.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			av.custom_minimum_size = Vector2(56, 56)
+			av.setup(u.primary_color, u.secondary_color, false)
+			vbox.add_child(av)
 
 		var name_l := Label.new()
 		name_l.text = u.display_name
@@ -1051,11 +1074,21 @@ func _make_character_card(u: UnitData, unlocked: bool) -> Button:
 	tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(tag_lbl)
 
-	# Face Portrait
-	var av := PortraitAvatar.new()
-	av.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	av.setup(u.primary_color, u.secondary_color, false)
-	vbox.add_child(av)
+	# Face Portrait (T03-06 Hero Card Selector 4:5 -> graceful Placeholder fallback)
+	var card_tex: Texture2D = character_artwork_manager.get_slot_texture(u.unit_id, "hero_card_selector", u.get_asset_character_id()) if character_artwork_manager != null else null
+	if card_tex != null:
+		var tr_card := TextureRect.new()
+		tr_card.texture = card_tex
+		tr_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		tr_card.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr_card.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		tr_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vbox.add_child(tr_card)
+	else:
+		var av := PortraitAvatar.new()
+		av.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		av.setup(u.primary_color, u.secondary_color, false)
+		vbox.add_child(av)
 
 	# Footer: Name + CombatPosition / Support
 	var foot := PanelContainer.new()
