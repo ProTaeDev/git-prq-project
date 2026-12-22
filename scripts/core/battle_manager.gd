@@ -17,6 +17,7 @@ var card_manager: SkillCardManager
 var enemy_cost_manager: CostManager
 var enemy_card_manager: SkillCardManager
 var competitive_ai: CompetitiveAIController
+var pve_controller: PveEncounterController
 var damage_calculator: DamageCalculator
 var skill_engine: SkillEngine
 
@@ -50,6 +51,7 @@ func setup(p_config: BattleConfig, p_matrix: DamageMatrixData, p_party_setup: Pa
 	damage_calculator = DamageCalculator.new(damage_matrix)
 	skill_engine = SkillEngine.new(self, damage_calculator, config)
 	competitive_ai = CompetitiveAIController.new(self, enemy_cost_manager, enemy_card_manager, skill_engine, config)
+	pve_controller = PveEncounterController.new()
 
 	if not CombatEvents.unit_defeated.is_connected(_on_unit_defeated):
 		CombatEvents.unit_defeated.connect(_on_unit_defeated)
@@ -67,9 +69,91 @@ func start_enemy_set_battle(set_dict: Dictionary, set_manager: EnemySetManager, 
 	var started := start_battle(stage)
 	return { "ok": started, "spawned": enemy_combat_units.size() }
 
+func start_pve_stage_battle(
+	stage_dict: Dictionary,
+	set_manager: EnemySetManager,
+	registry: GameDataRegistry,
+	single_wave_index: int = -1
+) -> Dictionary:
+	if party_setup.get_player_combat_count() <= 0:
+		return { "ok": false, "error": "Select at least 1 Player Combat Unit first." }
+	clear_enemy_set_override()
+	pve_controller.setup(self, set_manager, registry)
+	# Pre-validate before resetting active battle
+	var check_stage := StageConfigManager.new()
+	var errs := check_stage.validate_stage(stage_dict, set_manager, registry, true)
+	if not errs.is_empty():
+		return { "ok": false, "error": " | ".join(errs) }
+
+	current_stage = null
+	_cancel_skill_scene()
+	_clear_units()
+	skill_engine.reset()
+	focus_target = null
+	selected_card_index = -1
+
+	# Spawn Player Combat & Support Units
+	var p_total: int = party_setup.combat_slots.size()
+	var custom_px: float = float(stage_dict.get("player_spawn_x", -335.0))
+	for idx in range(p_total):
+		var udata: UnitData = party_setup.combat_slots[idx]
+		var spawn_pos: Vector2 = party_setup.get_spawn_position_2d(CombatEnums.Faction.PLAYER, idx, p_total, udata.combat_position)
+		spawn_pos.x = clampf(custom_px - float(idx) * 56.0, config.arena_min_x + 24.0, config.arena_max_x - 24.0)
+		var delay: float = float(idx) * config.slot_advance_stagger_sec
+		var unit := _spawn_combat_unit(udata, CombatEnums.Faction.PLAYER, idx, spawn_pos, delay)
+		player_combat_units.append(unit)
+
+	for sdata in party_setup.support_slots:
+		var sup := SupportUnit.new()
+		sup.name = "Support_%s" % sdata.unit_id
+		sup.initialize(sdata, CombatEnums.Faction.PLAYER, self)
+		add_child(sup)
+		player_support_units.append(sup)
+
+	cost_manager.configure(config, _count_alive_combat_units(CombatEnums.Faction.PLAYER))
+	var all_player_card_owners: Array = []
+	all_player_card_owners.append_array(player_combat_units)
+	all_player_card_owners.append_array(player_support_units)
+	var ordered_ids: Array[String] = party_setup.skill_order_ids.duplicate()
+	card_manager.initialize(all_player_card_owners, config.card_hand_size, ordered_ids.is_empty(), ordered_ids)
+
+	var duration: float = maxf(30.0, float(stage_dict.get("battle_duration", config.default_battle_duration)))
+	battle_timer.reset(duration)
+	battle_timer.start()
+	_set_battle_state(CombatEnums.BattleState.RUNNING)
+
+	var res := pve_controller.start_stage(stage_dict, single_wave_index)
+	if not bool(res.get("ok", false)):
+		stop_to_pre_battle()
+		return res
+	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
+	CombatEvents.battle_started.emit(null)
+	return res
+
+## Called by PveEncounterController to spawn the enemies of a Wave without resetting Player Battle State!
+func spawn_pve_wave_enemies(spawns: Array) -> void:
+	for u in enemy_combat_units:
+		if is_instance_valid(u):
+			u.queue_free()
+	enemy_combat_units.clear()
+	set_focus_target(null)
+	for p in player_combat_units:
+		if is_instance_valid(p) and p.is_alive():
+			p.clear_pending_targets()
+	for idx in range(spawns.size()):
+		var sp: Dictionary = spawns[idx]
+		var edata: UnitData = (sp["unit_data"] as UnitData).clone_unit_data()
+		var spawn_pos: Vector2 = sp["pos"]
+		var delay: float = float(idx % 6) * 0.03
+		var unit := _spawn_combat_unit(edata, CombatEnums.Faction.ENEMY, idx, spawn_pos, delay)
+		enemy_combat_units.append(unit)
+	units_spawned.emit(player_combat_units, enemy_combat_units, player_support_units)
+
 func clear_enemy_set_override() -> void:
 	_active_enemy_set_plan.clear()
 	_active_enemy_set_name = ""
+	if pve_controller != null:
+		pve_controller.reset()
 
 func start_battle(stage: StageData) -> bool:
 	if party_setup.get_player_combat_count() <= 0:
@@ -203,7 +287,7 @@ func _spawn_enemy_wave() -> void:
 		enemy_support_units.append(esup)
 
 func is_competitive_enemy_active() -> bool:
-	if party_setup == null or not _active_enemy_set_plan.is_empty():
+	if party_setup == null or not _active_enemy_set_plan.is_empty() or (pve_controller != null and pve_controller.active):
 		return false
 	return party_setup.pvp_mode or party_setup.enemy_ai_profile == "COMPETITIVE"
 
@@ -307,25 +391,39 @@ func _process(delta: float) -> void:
 		if is_instance_valid(s):
 			s.step_simulation(b_delta, skill_engine)
 
-	_check_victory_or_defeat()
+	_check_victory_or_defeat(b_delta)
 
-func _check_victory_or_defeat() -> void:
+func _check_victory_or_defeat(b_delta: float = 0.0) -> void:
 	var alive_enemies := 0
 	for e in enemy_combat_units:
 		if is_instance_valid(e) and e.is_alive():
 			alive_enemies += 1
-	if alive_enemies == 0:
-		_end_battle(true, "All enemies defeated!")
-		return
 
 	var alive_players := 0
 	for p in player_combat_units:
 		if is_instance_valid(p) and p.is_alive():
 			alive_players += 1
+
+	if pve_controller != null and pve_controller.active:
+		var pve_outcome: String = pve_controller.step(b_delta, alive_players, alive_enemies)
+		if pve_outcome == "VICTORY":
+			var sname := str(pve_controller.stage_config.get("stage_name", "Stage"))
+			_end_battle(true, "%s Cleared! (%d/%d Waves)" % [sname, pve_controller.wave_cleared_count, pve_controller.total_waves])
+			return
+		elif pve_outcome == "DEFEAT":
+			_end_battle(false, "All party Combat Units defeated on Wave %d." % pve_controller.get_display_wave_number())
+			return
+		if battle_timer.is_expired():
+			_end_battle(false, "Battle Timer expired on Wave %d." % pve_controller.get_display_wave_number())
+			return
+		return
+
+	if alive_enemies == 0:
+		_end_battle(true, "All enemies defeated!")
+		return
 	if alive_players == 0:
 		_end_battle(false, "All party Combat Units defeated.")
 		return
-
 	if battle_timer.is_expired():
 		_end_battle(false, "Battle Timer expired.")
 		return

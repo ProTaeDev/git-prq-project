@@ -318,6 +318,23 @@ func _die(killer: Node) -> void:
 	visible = false
 	CombatEvents.unit_defeated.emit(self, killer)
 
+func revive_unit(hp_ratio: float = 1.0) -> void:
+	if _alive:
+		return
+	_alive = true
+	current_hp = maxf(1.0, max_hp * clampf(hp_ratio, 0.1, 1.0))
+	status_manager.clear_all()
+	shield_manager.clear_all()
+	_normal_proj_pending.clear()
+	cancel_normal_attack()
+	is_casting_skill = false
+	is_in_skill_recovery = false
+	anim_state = CombatEnums.UnitAnimState.IDLE
+	if ai != null:
+		ai.current_target = null
+		ai.state = CombatEnums.AIState.ACQUIRE_TARGET
+	visible = true
+
 func set_target_highlight(active: bool, valid: bool = true) -> void:
 	_highlight_active = active
 	_highlight_valid = valid

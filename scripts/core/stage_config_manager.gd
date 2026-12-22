@@ -1,0 +1,509 @@
+class_name StageConfigManager
+extends RefCounted
+## Persistent PvE Stage & Wave Configuration Manager (T02-12 — Core Development Tool on develop-2D).
+## - Stores Stage Configs under `user://stage_configs/` (schema v1)
+## - References Enemy Set IDs from EnemySetManager (never duplicates Enemy Set or Enemy Stats internally)
+## - Provides Initial Test Stage `test_slime_invasion_01` (3 Waves: Slime Swarm -> Mixed Encounter -> Giant Slime Guard)
+## - Supports Individual Stage JSON AND Complete Stage Bundle (Stage + referenced Enemy Sets + referenced Enemies)
+## - Validates dependencies & ID conflicts before Import (never overwrites existing configs without explicit confirmation!)
+
+const SCHEMA_VERSION: int = 1
+const DEFAULT_STORAGE_DIR: String = "user://stage_configs"
+
+var storage_dir: String = DEFAULT_STORAGE_DIR
+var builtin_stages: Array[Dictionary] = []
+var builtin_by_id: Dictionary = {}
+var custom_stages: Array[Dictionary] = []
+var custom_by_id: Dictionary = {}
+var last_warnings: Array[String] = []
+
+func _init(p_storage_dir: String = DEFAULT_STORAGE_DIR) -> void:
+	storage_dir = p_storage_dir
+	_ensure_storage_dir()
+	_build_builtin_stages()
+
+func _ensure_storage_dir() -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(storage_dir))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(storage_dir.path_join("exports")))
+
+func _stage_file_path(stage_id: String) -> String:
+	var safe := stage_id.strip_edges().replace("/", "_").replace("\\", "_").replace("..", "_")
+	return storage_dir.path_join("%s.json" % safe)
+
+static func default_carry_over() -> Dictionary:
+	return {
+		"hp_carry_over": true,
+		"cost_carry_over": true,
+		"dead_revival": false,
+		"buff_debuff_carry_over": true,
+		"wave_transition_delay": 1.5,
+	}
+
+static func make_wave(
+	wave_number: int,
+	wave_name: String,
+	enemy_set_id: String,
+	spawn_condition: String = "PREVIOUS_WAVE_CLEARED",
+	spawn_delay: float = 0.0,
+	transition_delay: float = 1.5
+) -> Dictionary:
+	return {
+		"wave_number": wave_number,
+		"wave_name": wave_name,
+		"enemy_set_id": enemy_set_id,
+		"spawn_condition": spawn_condition,
+		"spawn_delay": maxf(0.0, spawn_delay),
+		"transition_delay": maxf(0.0, transition_delay),
+	}
+
+func _build_builtin_stages() -> void:
+	builtin_stages.clear()
+	builtin_by_id.clear()
+
+	# T02-12 Section 10 — Initial Test Stage: Slime Invasion (3 Waves)
+	var slime_invasion := {
+		"schema_version": SCHEMA_VERSION,
+		"config_type": "ORIGINAL",
+		"stage_id": "test_slime_invasion_01",
+		"stage_name": "Slime Invasion",
+		"description": "3-Wave PvE Stage: Wave 1 Slime Swarm (15) -> Wave 2 Mixed Encounter (10) -> Wave 3 Giant Slime Guard (7).",
+		"battlefield_ref": "arena_2d_default",
+		"player_spawn_x": -335.0,
+		"enemy_spawn_zones": ["FRONT", "MIDDLE", "BACK"],
+		"battle_duration": 180.0,
+		"carry_over": default_carry_over(),
+		"waves": [
+			make_wave(1, "Slime Swarm", "set_slime_swarm", "STAGE_START", 0.0, 1.5),
+			make_wave(2, "Mixed Encounter", "set_mixed_encounter", "PREVIOUS_WAVE_CLEARED", 0.0, 1.5),
+			make_wave(3, "Giant Slime Guard", "set_giant_slime_guard", "PREVIOUS_WAVE_CLEARED", 0.0, 0.0),
+		],
+	}
+	builtin_stages.append(slime_invasion)
+	builtin_by_id["test_slime_invasion_01"] = slime_invasion
+
+func is_builtin_stage_id(stage_id: String) -> bool:
+	return builtin_by_id.has(stage_id)
+
+func get_all_stages() -> Array[Dictionary]:
+	var all: Array[Dictionary] = []
+	for b in builtin_stages:
+		all.append(b.duplicate(true))
+	for c in custom_stages:
+		all.append(c.duplicate(true))
+	return all
+
+func get_stage_by_id(stage_id: String) -> Dictionary:
+	if builtin_by_id.has(stage_id):
+		return (builtin_by_id[stage_id] as Dictionary).duplicate(true)
+	if custom_by_id.has(stage_id):
+		return (custom_by_id[stage_id] as Dictionary).duplicate(true)
+	return {}
+
+func _make_unique_stage_id(base_name: String) -> String:
+	var clean := ""
+	for ch in base_name.strip_edges().to_lower():
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "_":
+			clean += ch
+		elif ch == " " or ch == "-":
+			clean += "_"
+	if clean.is_empty():
+		clean = "custom_stage"
+	var idx := 1
+	while true:
+		var cand := "%s_%02d" % [clean, idx]
+		if not builtin_by_id.has(cand) and not custom_by_id.has(cand) and not FileAccess.file_exists(_stage_file_path(cand)):
+			return cand
+		idx += 1
+	return "%s_%d" % [clean, Time.get_unix_time_from_system()]
+
+## Validates Stage Configuration and every Wave's Enemy Set & Enemy references.
+func validate_stage(stage_dict: Dictionary, set_manager: EnemySetManager, registry: GameDataRegistry, allow_builtin_id: bool = true) -> Array[String]:
+	var errs: Array[String] = []
+	var sid: String = str(stage_dict.get("stage_id", "")).strip_edges()
+	if sid.is_empty():
+		errs.append("Missing stage_id.")
+	elif not allow_builtin_id and is_builtin_stage_id(sid):
+		errs.append("Built-in Stage '%s' is Read-Only. Duplicate to customize." % sid)
+
+	if str(stage_dict.get("stage_name", "")).strip_edges().is_empty():
+		errs.append("Stage Name cannot be empty.")
+
+	var waves_v = stage_dict.get("waves", null)
+	if not (waves_v is Array) or (waves_v as Array).is_empty():
+		errs.append("Stage must have at least 1 Wave.")
+		return errs
+
+	var waves: Array = waves_v
+	for i in range(waves.size()):
+		var wv = waves[i]
+		if not (wv is Dictionary):
+			errs.append("Wave #%d is malformed." % (i + 1))
+			continue
+		var w: Dictionary = wv
+		var es_id: String = str(w.get("enemy_set_id", "")).strip_edges()
+		if es_id.is_empty():
+			errs.append("Wave %d is missing enemy_set_id." % (i + 1))
+		elif set_manager != null:
+			var es: Dictionary = set_manager.get_set_by_id(es_id)
+			if es.is_empty():
+				errs.append("Wave %d: Unresolved Enemy Set ID '%s'." % [i + 1, es_id])
+			elif registry != null:
+				var set_errs := set_manager.validate_set(es, registry, true)
+				for se in set_errs:
+					errs.append("Wave %d (%s): %s" % [i + 1, es_id, se])
+
+	return errs
+
+func get_stage_summary(stage_dict: Dictionary, set_manager: EnemySetManager, registry: GameDataRegistry) -> Dictionary:
+	var waves: Array = stage_dict.get("waves", []) if (stage_dict.get("waves", null) is Array) else []
+	var total: int = 0
+	var small: int = 0
+	var medium: int = 0
+	var boss: int = 0
+	for wv in waves:
+		if not (wv is Dictionary):
+			continue
+		var es_id: String = str((wv as Dictionary).get("enemy_set_id", ""))
+		if set_manager != null:
+			var es: Dictionary = set_manager.get_set_by_id(es_id)
+			if not es.is_empty():
+				var s := set_manager.get_set_summary(es, registry)
+				total += int(s["total"])
+				small += int(s["small"])
+				medium += int(s["medium"])
+				boss += int(s["boss"])
+	var errs := validate_stage(stage_dict, set_manager, registry, true)
+	return {
+		"wave_count": waves.size(),
+		"total_enemies": total,
+		"small": small,
+		"medium": medium,
+		"boss": boss,
+		"valid": errs.is_empty(),
+		"errors": errs,
+	}
+
+func load_all() -> Array[String]:
+	_ensure_storage_dir()
+	last_warnings.clear()
+	custom_stages.clear()
+	custom_by_id.clear()
+	var dir := DirAccess.open(storage_dir)
+	if dir == null:
+		return last_warnings
+
+	var fnames: Array[String] = []
+	dir.list_dir_begin()
+	var fn := dir.get_next()
+	while not fn.is_empty():
+		if not dir.current_is_dir() and fn.to_lower().ends_with(".json"):
+			fnames.append(fn)
+		fn = dir.get_next()
+	dir.list_dir_end()
+	fnames.sort()
+
+	for fname in fnames:
+		var path := storage_dir.path_join(fname)
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			last_warnings.append("Cannot read %s" % fname)
+			continue
+		var txt := f.get_as_text()
+		f.close()
+		var json := JSON.new()
+		if json.parse(txt) != OK or not (json.data is Dictionary):
+			last_warnings.append("Corrupt Stage JSON in %s — skipped safely." % fname)
+			continue
+		var d: Dictionary = (json.data as Dictionary).duplicate(true)
+		var sid: String = str(d.get("stage_id", "")).strip_edges()
+		if sid.is_empty() or is_builtin_stage_id(sid):
+			last_warnings.append("Invalid or conflicting stage_id in %s — skipped." % fname)
+			continue
+		d["config_type"] = "CUSTOM"
+		_register_custom_in_memory(d)
+	return last_warnings
+
+func _register_custom_in_memory(d: Dictionary) -> void:
+	var sid := str(d["stage_id"])
+	if custom_by_id.has(sid):
+		for i in range(custom_stages.size()):
+			if str(custom_stages[i]["stage_id"]) == sid:
+				custom_stages[i] = d
+				break
+	else:
+		custom_stages.append(d)
+	custom_by_id[sid] = d
+
+func create_new_stage(stage_name: String, set_manager: EnemySetManager, registry: GameDataRegistry) -> Dictionary:
+	var clean := stage_name.strip_edges()
+	if clean.is_empty():
+		clean = "New PvE Stage"
+	var d := {
+		"schema_version": SCHEMA_VERSION,
+		"config_type": "CUSTOM",
+		"stage_id": _make_unique_stage_id(clean),
+		"stage_name": clean,
+		"description": "",
+		"battlefield_ref": "arena_2d_default",
+		"player_spawn_x": -335.0,
+		"enemy_spawn_zones": ["FRONT", "MIDDLE", "BACK"],
+		"battle_duration": 180.0,
+		"carry_over": default_carry_over(),
+		"waves": [
+			make_wave(1, "Wave 1", "set_slime_swarm", "STAGE_START", 0.0, 1.5),
+		],
+	}
+	return save_stage(d, set_manager, registry)
+
+func duplicate_stage(source_dict: Dictionary, set_manager: EnemySetManager, registry: GameDataRegistry, new_name: String = "") -> Dictionary:
+	if source_dict.is_empty():
+		return { "ok": false, "error": "No Stage selected." }
+	var copy: Dictionary = source_dict.duplicate(true)
+	var clean := new_name.strip_edges()
+	if clean.is_empty():
+		clean = "%s — Custom" % str(source_dict.get("stage_name", "Stage"))
+	copy["stage_id"] = _make_unique_stage_id(clean)
+	copy["stage_name"] = clean
+	copy["config_type"] = "CUSTOM"
+	return save_stage(copy, set_manager, registry)
+
+func save_stage(stage_dict: Dictionary, set_manager: EnemySetManager, registry: GameDataRegistry) -> Dictionary:
+	var errs := validate_stage(stage_dict, set_manager, registry, false)
+	if not errs.is_empty():
+		return { "ok": false, "error": " | ".join(errs) }
+	var data: Dictionary = stage_dict.duplicate(true)
+	# Normalize sequential wave numbers
+	var waves: Array = data.get("waves", [])
+	for i in range(waves.size()):
+		(waves[i] as Dictionary)["wave_number"] = i + 1
+	data["schema_version"] = SCHEMA_VERSION
+	data["config_type"] = "CUSTOM"
+	data["updated_at"] = Time.get_datetime_string_from_system()
+	_ensure_storage_dir()
+	var path := _stage_file_path(str(data["stage_id"]))
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return { "ok": false, "error": "Cannot write %s" % path }
+	f.store_string(JSON.stringify(data, "\t"))
+	f.close()
+	_register_custom_in_memory(data)
+	return { "ok": true, "stage": data.duplicate(true), "path": path }
+
+func rename_stage(stage_id: String, new_name: String, set_manager: EnemySetManager, registry: GameDataRegistry) -> Dictionary:
+	if is_builtin_stage_id(stage_id) or not custom_by_id.has(stage_id):
+		return { "ok": false, "error": "Built-in Stages are Read-Only or Stage not found." }
+	var clean := new_name.strip_edges()
+	if clean.is_empty():
+		return { "ok": false, "error": "Stage Name cannot be empty." }
+	var d: Dictionary = (custom_by_id[stage_id] as Dictionary).duplicate(true)
+	d["stage_name"] = clean
+	return save_stage(d, set_manager, registry)
+
+func delete_stage(stage_id: String) -> bool:
+	if stage_id.is_empty() or is_builtin_stage_id(stage_id):
+		return false
+	var path := _stage_file_path(stage_id)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	custom_by_id.erase(stage_id)
+	for i in range(custom_stages.size() - 1, -1, -1):
+		if str(custom_stages[i]["stage_id"]) == stage_id:
+			custom_stages.remove_at(i)
+	return true
+
+## Used by EnemySetEditorModal (T02-11) to warn user before deleting an Enemy Set referenced by a Stage!
+func find_stages_referencing_set(set_id: String) -> Array[String]:
+	var refs: Array[String] = []
+	for st in get_all_stages():
+		var waves: Array = st.get("waves", [])
+		for wv in waves:
+			if wv is Dictionary and str((wv as Dictionary).get("enemy_set_id", "")) == set_id:
+				refs.append(str(st.get("stage_name", st.get("stage_id", "Stage"))))
+				break
+	return refs
+
+## Export 1: Individual Stage JSON
+func export_stage_json(stage_dict: Dictionary, set_manager: EnemySetManager, registry: GameDataRegistry, export_path: String = "") -> Dictionary:
+	var errs := validate_stage(stage_dict, set_manager, registry, true)
+	if not errs.is_empty():
+		return { "ok": false, "error": " | ".join(errs) }
+	_ensure_storage_dir()
+	var target_path := export_path.strip_edges()
+	if target_path.is_empty():
+		target_path = storage_dir.path_join("exports/%s_stage.json" % str(stage_dict.get("stage_id", "stage")))
+	var txt := JSON.stringify(stage_dict, "\t")
+	var f := FileAccess.open(target_path, FileAccess.WRITE)
+	if f == null:
+		return { "ok": false, "error": "Cannot write %s" % target_path }
+	f.store_string(txt)
+	f.close()
+	return { "ok": true, "path": target_path, "global_path": ProjectSettings.globalize_path(target_path), "json": txt }
+
+## Export 2: Complete Stage Bundle JSON (Stage + all referenced Enemy Sets + all referenced Enemy Configs — NO asset binaries!)
+func export_stage_bundle_json(
+	stage_dict: Dictionary,
+	set_manager: EnemySetManager,
+	enemy_cfg_manager: EnemyConfigManager,
+	registry: GameDataRegistry,
+	export_path: String = ""
+) -> Dictionary:
+	var errs := validate_stage(stage_dict, set_manager, registry, true)
+	if not errs.is_empty():
+		return { "ok": false, "error": " | ".join(errs) }
+
+	var bundled_sets: Array[Dictionary] = []
+	var seen_sets: Dictionary = {}
+	var bundled_enemies: Array[Dictionary] = []
+	var seen_enemies: Dictionary = {}
+
+	for wv in stage_dict.get("waves", []):
+		var sid: String = str((wv as Dictionary).get("enemy_set_id", ""))
+		if sid.is_empty() or seen_sets.has(sid):
+			continue
+		var es: Dictionary = set_manager.get_set_by_id(sid)
+		if not es.is_empty():
+			seen_sets[sid] = true
+			bundled_sets.append(es)
+			for ev in es.get("entries", []):
+				var eid: String = str((ev as Dictionary).get("enemy_id", ""))
+				if eid.is_empty() or seen_enemies.has(eid):
+					continue
+				var eu: UnitData = registry.find_enemy_by_id(eid)
+				if eu != null and enemy_cfg_manager != null:
+					seen_enemies[eid] = true
+					bundled_enemies.append(enemy_cfg_manager.serialize_enemy(eu))
+
+	var bundle := {
+		"bundle_type": "STAGE_BUNDLE",
+		"schema_version": SCHEMA_VERSION,
+		"exported_at": Time.get_datetime_string_from_system(),
+		"stage": stage_dict.duplicate(true),
+		"enemy_sets": bundled_sets,
+		"enemies": bundled_enemies,
+	}
+
+	_ensure_storage_dir()
+	var target_path := export_path.strip_edges()
+	if target_path.is_empty():
+		target_path = storage_dir.path_join("exports/%s_bundle.json" % str(stage_dict.get("stage_id", "stage")))
+	var txt := JSON.stringify(bundle, "\t")
+	var f := FileAccess.open(target_path, FileAccess.WRITE)
+	if f == null:
+		return { "ok": false, "error": "Cannot write %s" % target_path }
+	f.store_string(txt)
+	f.close()
+	return { "ok": true, "path": target_path, "global_path": ProjectSettings.globalize_path(target_path), "json": txt, "bundle": bundle }
+
+## Imports either an Individual Stage JSON OR a Complete Stage Bundle JSON.
+## Checks dependencies and ID conflicts BEFORE saving — NEVER silently overwrites existing configs!
+## Pass `remap_conflicts = true` to safely import as brand-new Custom IDs when conflicts exist.
+func import_stage_or_bundle_json(
+	path_or_json: String,
+	set_manager: EnemySetManager,
+	enemy_cfg_manager: EnemyConfigManager,
+	registry: GameDataRegistry,
+	remap_conflicts: bool = false
+) -> Dictionary:
+	var raw := path_or_json.strip_edges()
+	if raw.is_empty():
+		return { "ok": false, "error": "Provide a JSON file path or paste JSON content." }
+	var json_text := raw
+	if not raw.begins_with("{"):
+		if not FileAccess.file_exists(raw):
+			return { "ok": false, "error": "Import file not found: %s" % raw }
+		var f := FileAccess.open(raw, FileAccess.READ)
+		if f == null:
+			return { "ok": false, "error": "Cannot open %s" % raw }
+		json_text = f.get_as_text()
+		f.close()
+
+	var json := JSON.new()
+	if json.parse(json_text) != OK or not (json.data is Dictionary):
+		return { "ok": false, "error": "Invalid JSON format (line %d)." % json.get_error_line() }
+
+	var parsed: Dictionary = (json.data as Dictionary).duplicate(true)
+	var is_bundle: bool = str(parsed.get("bundle_type", "")) == "STAGE_BUNDLE"
+	var stage_d: Dictionary = (parsed.get("stage", {}) as Dictionary).duplicate(true) if is_bundle else parsed
+
+	# Step 1: Detect ID conflicts BEFORE mutating anything!
+	var conflicts: Array[String] = []
+	var st_id: String = str(stage_d.get("stage_id", "")).strip_edges()
+	if not st_id.is_empty() and (is_builtin_stage_id(st_id) or custom_by_id.has(st_id)):
+		conflicts.append("Stage ID '%s' already exists" % st_id)
+
+	var bundle_sets: Array = parsed.get("enemy_sets", []) if is_bundle else []
+	var bundle_enemies: Array = parsed.get("enemies", []) if is_bundle else []
+	if is_bundle:
+		for ed in bundle_enemies:
+			if ed is Dictionary:
+				var eid := str((ed as Dictionary).get("enemy_id", ""))
+				if registry.custom_enemies_by_id.has(eid):
+					conflicts.append("Custom Enemy ID '%s' already exists" % eid)
+		for sd in bundle_sets:
+			if sd is Dictionary:
+				var esid := str((sd as Dictionary).get("set_id", ""))
+				if set_manager.custom_by_id.has(esid):
+					conflicts.append("Custom Enemy Set ID '%s' already exists" % esid)
+
+	if not conflicts.is_empty() and not remap_conflicts:
+		return {
+			"ok": false,
+			"has_conflicts": true,
+			"conflicts": conflicts,
+			"error": "ID Conflict detected (nothing overwritten): %s. Use 'Import as Copy' to auto-remap IDs." % "; ".join(conflicts),
+		}
+
+	# Step 2: Import bundled Enemies & Enemy Sets first (preserving built-ins, remapping custom IDs when needed)
+	var enemy_id_map: Dictionary = {}
+	var set_id_map: Dictionary = {}
+
+	if is_bundle:
+		for ed_v in bundle_enemies:
+			if not (ed_v is Dictionary):
+				continue
+			var ed: Dictionary = (ed_v as Dictionary).duplicate(true)
+			var old_eid := str(ed.get("enemy_id", ""))
+			if registry.is_original_enemy_id(old_eid):
+				enemy_id_map[old_eid] = old_eid
+				continue
+			if registry.custom_enemies_by_id.has(old_eid) and remap_conflicts:
+				var imp_e := enemy_cfg_manager.import_enemy_json(JSON.stringify(ed), registry)
+				if not imp_e.get("ok", false):
+					return { "ok": false, "error": "Bundled Enemy import failed: %s" % str(imp_e.get("error", "")) }
+				enemy_id_map[old_eid] = (imp_e["enemy"] as UnitData).unit_id
+			elif not registry.custom_enemies_by_id.has(old_eid):
+				var imp_e2 := enemy_cfg_manager.import_enemy_json(JSON.stringify(ed), registry)
+				if not imp_e2.get("ok", false):
+					return { "ok": false, "error": "Bundled Enemy import failed: %s" % str(imp_e2.get("error", "")) }
+				enemy_id_map[old_eid] = (imp_e2["enemy"] as UnitData).unit_id
+
+		for sd_v in bundle_sets:
+			if not (sd_v is Dictionary):
+				continue
+			var sd: Dictionary = (sd_v as Dictionary).duplicate(true)
+			var old_sid := str(sd.get("set_id", ""))
+			if set_manager.is_builtin_set_id(old_sid):
+				set_id_map[old_sid] = old_sid
+				continue
+			for ev in sd.get("entries", []):
+				if ev is Dictionary:
+					var oe := str((ev as Dictionary).get("enemy_id", ""))
+					if enemy_id_map.has(oe):
+						(ev as Dictionary)["enemy_id"] = enemy_id_map[oe]
+			var imp_s := set_manager.import_set_json(JSON.stringify(sd), registry)
+			if not imp_s.get("ok", false):
+				return { "ok": false, "error": "Bundled Enemy Set import failed: %s" % str(imp_s.get("error", "")) }
+			set_id_map[old_sid] = str((imp_s["set"] as Dictionary)["set_id"])
+
+	# Remap wave set IDs if any were remapped during bundle import
+	for wv in stage_d.get("waves", []):
+		if wv is Dictionary:
+			var ws := str((wv as Dictionary).get("enemy_set_id", ""))
+			if set_id_map.has(ws):
+				(wv as Dictionary)["enemy_set_id"] = set_id_map[ws]
+
+	if st_id.is_empty() or is_builtin_stage_id(st_id) or custom_by_id.has(st_id):
+		stage_d["stage_id"] = _make_unique_stage_id(st_id if not st_id.is_empty() else str(stage_d.get("stage_name", "imported_stage")))
+	stage_d["config_type"] = "CUSTOM"
+
+	return save_stage(stage_d, set_manager, registry)

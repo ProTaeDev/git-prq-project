@@ -9,15 +9,20 @@ var enemy_preset_manager: EnemyPresetManager
 var character_config_manager: CharacterConfigManager
 var enemy_config_manager: EnemyConfigManager
 var enemy_set_manager: EnemySetManager
+var stage_config_manager: StageConfigManager
 var battlefield: Battlefield2D
 var battle_manager: BattleManager
 var targeting_visuals: SkillTargetingVisuals
+var pve_debug_overlay: PveDebugOverlay
 var vfx_controller: VFXController
 var bgm_controller: BGMController
 var pre_battle_ui: PreBattleUI
 var battle_ui: BattleUI
 
 var _current_stage: StageData
+var _active_pve_stage_dict: Dictionary = {}
+var _active_pve_single_wave: int = -1
+var _active_test_enemy_set_dict: Dictionary = {}
 var _last_cursor_world: Vector2 = Vector2.ZERO
 var _last_hovered_unit: CombatUnit = null
 
@@ -33,6 +38,9 @@ func _ready() -> void:
 
 	enemy_set_manager = EnemySetManager.new()
 	enemy_set_manager.load_all()
+
+	stage_config_manager = StageConfigManager.new()
+	stage_config_manager.load_all()
 
 	party_setup = PartySetupManager.new(registry.config)
 	enemy_preset_manager = EnemyPresetManager.new()
@@ -64,6 +72,11 @@ func _ready() -> void:
 	battle_manager.skill_selection_changed.connect(_on_skill_selection_changed)
 	CombatEvents.battle_state_changed.connect(_on_battle_state_changed)
 
+	pve_debug_overlay = PveDebugOverlay.new()
+	pve_debug_overlay.name = "PveDebugOverlay"
+	battlefield.add_child(pve_debug_overlay)
+	pve_debug_overlay.setup(battle_manager, registry.config)
+
 	var ui_layer := CanvasLayer.new()
 	ui_layer.name = "UILayer"
 	add_child(ui_layer)
@@ -72,6 +85,7 @@ func _ready() -> void:
 	battle_ui.name = "BattleUI"
 	ui_layer.add_child(battle_ui)
 	battle_ui.setup(battle_manager, battlefield)
+	battle_ui.set_pve_debug_overlay(pve_debug_overlay)
 	battle_ui.visible = false
 	battle_ui.retry_requested.connect(_on_retry_battle)
 	battle_ui.return_to_party_requested.connect(_on_return_to_party)
@@ -84,7 +98,8 @@ func _ready() -> void:
 	pre_battle_ui.stage_changed.connect(_on_stage_selected)
 	pre_battle_ui.start_battle_requested.connect(_on_start_battle)
 	pre_battle_ui.test_enemy_set_requested.connect(_on_test_enemy_set)
-	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager, enemy_config_manager, enemy_set_manager)
+	pre_battle_ui.play_pve_stage_requested.connect(_on_play_pve_stage)
+	pre_battle_ui.setup(registry.config, party_setup, registry.wildflowers, registry.stages, registry, enemy_preset_manager, character_config_manager, enemy_config_manager, enemy_set_manager, stage_config_manager)
 
 func _on_stage_selected(stage: StageData) -> void:
 	_current_stage = stage
@@ -111,6 +126,9 @@ func _on_stage_selected(stage: StageData) -> void:
 
 func _on_start_battle(stage: StageData, _game_mode: CombatEnums.GameMode) -> void:
 	_current_stage = stage
+	_active_pve_stage_dict.clear()
+	_active_pve_single_wave = -1
+	_active_test_enemy_set_dict.clear()
 	battle_manager.clear_enemy_set_override()
 	vfx_controller.clear_all()
 	targeting_visuals.hide_all()
@@ -119,6 +137,9 @@ func _on_start_battle(stage: StageData, _game_mode: CombatEnums.GameMode) -> voi
 	battle_manager.start_battle(stage)
 
 func _on_test_enemy_set(set_dict: Dictionary) -> void:
+	_active_pve_stage_dict.clear()
+	_active_pve_single_wave = -1
+	_active_test_enemy_set_dict = set_dict.duplicate(true)
 	if party_setup.get_player_combat_count() <= 0:
 		for uid in ["nazuna", "kanna", "hitomi"]:
 			if registry.wildflowers_by_id.has(uid):
@@ -133,8 +154,29 @@ func _on_test_enemy_set(set_dict: Dictionary) -> void:
 	else:
 		pre_battle_ui.visible = true
 
+func _on_play_pve_stage(stage_dict: Dictionary, single_wave_index: int = -1) -> void:
+	_active_test_enemy_set_dict.clear()
+	_active_pve_stage_dict = stage_dict.duplicate(true)
+	_active_pve_single_wave = single_wave_index
+	if party_setup.get_player_combat_count() <= 0:
+		for uid in ["nadeshiko", "nazuna", "kanna", "sumire", "hitomi"]:
+			if registry.wildflowers_by_id.has(uid):
+				party_setup.add_player_unit(registry.wildflowers_by_id[uid])
+	vfx_controller.clear_all()
+	targeting_visuals.hide_all()
+	pre_battle_ui.visible = false
+	battle_ui.show_for_battle(null)
+	var res := battle_manager.start_pve_stage_battle(stage_dict, enemy_set_manager, registry, single_wave_index)
+	if not bool(res.get("ok", false)):
+		battle_ui.visible = false
+		pre_battle_ui.visible = true
+
 func _on_retry_battle() -> void:
-	if _current_stage != null:
+	if not _active_pve_stage_dict.is_empty():
+		_on_play_pve_stage(_active_pve_stage_dict, _active_pve_single_wave)
+	elif not _active_test_enemy_set_dict.is_empty():
+		_on_test_enemy_set(_active_test_enemy_set_dict)
+	elif _current_stage != null:
 		vfx_controller.clear_all()
 		targeting_visuals.hide_all()
 		battle_ui.show_for_battle(_current_stage)

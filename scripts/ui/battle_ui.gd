@@ -72,6 +72,18 @@ var _result_overlay: Control
 var _result_title: Label
 var _result_reason: Label
 
+# T02-12 PvE Stage/Wave Runtime Display & Debug Test Controls
+var _pve_debug_overlay: PveDebugOverlay = null
+var _wave_hud_panel: PanelContainer
+var _wave_status_lbl: Label
+var _wave_banner_panel: PanelContainer
+var _wave_banner_lbl: Label
+var _wave_banner_timer: float = 0.0
+var _dbg_spawn_btn: Button
+var _dbg_col_btn: Button
+var _dbg_stats_btn: Button
+var _show_enemy_stats_debug: bool = false
+
 func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> void:
 	battle_manager = p_battle_manager
 	battlefield = p_battlefield
@@ -92,6 +104,12 @@ func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> voi
 	CombatEvents.skill_scene_updated.connect(_on_skill_scene_updated)
 	CombatEvents.skill_scene_ended.connect(_on_skill_scene_ended)
 	CombatEvents.battle_ended.connect(_on_battle_ended)
+	CombatEvents.pve_stage_started.connect(_on_pve_stage_started)
+	CombatEvents.wave_started.connect(_on_wave_started)
+	CombatEvents.wave_transition_started.connect(_on_wave_transition_started)
+
+func set_pve_debug_overlay(ov: PveDebugOverlay) -> void:
+	_pve_debug_overlay = ov
 
 func _build_ui() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -725,6 +743,8 @@ func _build_ui() -> void:
 	res_bgm_btn.pressed.connect(func(): bgm_seek_end_requested.emit())
 	rbtns.add_child(res_bgm_btn)
 
+	_build_pve_wave_hud()
+
 func show_for_battle(stage: StageData) -> void:
 	visible = true
 	_result_overlay.visible = false
@@ -732,6 +752,9 @@ func show_for_battle(stage: StageData) -> void:
 	_skill_info_panel.visible = false
 	_skill_scene_overlay.visible = false
 	_cutin_panel.visible = false
+	if _wave_banner_panel != null:
+		_wave_banner_panel.visible = false
+	_wave_banner_timer = 0.0
 	_stage_label.text = "PvP — Competitive AI Match" if (battle_manager.party_setup != null and battle_manager.party_setup.pvp_mode) else ("%s — %s" % [stage.stage_id, stage.stage_name] if stage else "Battle")
 	_enemy_cost_panel.visible = battle_manager.is_competitive_enemy_active()
 	_scene_toggle_btn.text = "EX Scene: ON" if battle_manager.config.enable_ex_skill_scene else "EX Scene: OFF"
@@ -762,6 +785,26 @@ func _process(delta: float) -> void:
 		_cutin_timer -= delta
 		if _cutin_timer <= 0.0:
 			_cutin_panel.visible = false
+	if _wave_banner_timer > 0.0:
+		_wave_banner_timer -= delta
+		if _wave_banner_timer <= 0.0 and _wave_banner_panel != null:
+			_wave_banner_panel.visible = false
+
+	# Update T02-12 PvE Wave Runtime HUD (Wave X/Y, Remaining Enemies, Clear Time)
+	if _wave_status_lbl != null and battle_manager != null:
+		var rem_e: int = 0
+		for e in battle_manager.enemy_combat_units:
+			if is_instance_valid(e) and e.is_alive():
+				rem_e += 1
+		var elapsed_t: float = battle_manager.battle_timer.elapsed if battle_manager.battle_timer != null else 0.0
+		if battle_manager.pve_controller != null and battle_manager.pve_controller.active:
+			var pc := battle_manager.pve_controller
+			var mode_s := " [Single Wave Test]" if pc.single_wave_index >= 0 else ""
+			_wave_status_lbl.text = "Wave %d / %d (%s)%s  •  Enemies: %d  •  Time: %.1fs" % [
+				pc.get_display_wave_number(), pc.total_waves, pc.get_current_wave_name(), mode_s, rem_e, elapsed_t
+			]
+		else:
+			_wave_status_lbl.text = "Enemies Remaining: %d  •  Elapsed: %.1fs" % [rem_e, elapsed_t]
 
 	# Project overhead bars for each alive 2D CombatUnit
 	if battlefield != null:
@@ -929,6 +972,14 @@ func _refresh_unit_bar(unit: CombatUnit, bar_root: Control) -> void:
 	var tags: Array[String] = [
 		"%s/%s" % [CombatEnums.attack_type_name(unit.unit_data.attack_type).left(3), CombatEnums.defense_type_name(unit.unit_data.defense_type).left(3)]
 	]
+	if _show_enemy_stats_debug and unit.faction == CombatEnums.Faction.ENEMY:
+		tags.append("%s HP %.0f/%.0f ATK %.0f R %.1f" % [
+			CombatEnums.enemy_tier_symbol(unit.unit_data.enemy_tier),
+			unit.current_hp,
+			unit.max_hp,
+			unit.get_effective_atk(),
+			unit.unit_data.attack_range,
+		])
 	if unit.is_casting_skill:
 		tags.append("RECOVER" if unit.is_in_skill_recovery else "CASTING")
 	if unit.status_manager.has_effect(CombatEnums.StatusEffectType.SLOW):
@@ -1236,7 +1287,92 @@ func _on_battle_ended(victory: bool, reason: String) -> void:
 	_result_overlay.visible = true
 	_result_title.text = "VICTORY" if victory else "DEFEAT"
 	_result_title.add_theme_color_override("font_color", Color("#25966B") if victory else Color("#E05A5A"))
-	_result_reason.text = reason
+	var clear_s: float = battle_manager.battle_timer.elapsed if (battle_manager != null and battle_manager.battle_timer != null) else 0.0
+	_result_reason.text = "%s\nStage Clear Time: %.2fs" % [reason, clear_s]
+
+func _build_pve_wave_hud() -> void:
+	# Compact Sub-bar below Top Bar: Wave X/Y + Remaining Enemies + Clear Time + Dev Test Debug Toggles
+	_wave_hud_panel = PanelContainer.new()
+	_wave_hud_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_wave_hud_panel.offset_top = 54
+	_wave_hud_panel.offset_bottom = 86
+	var wst := StyleBoxFlat.new()
+	wst.bg_color = Color(0.10, 0.09, 0.15, 0.78)
+	wst.set_content_margin_all(4)
+	_wave_hud_panel.add_theme_stylebox_override("panel", wst)
+	add_child(_wave_hud_panel)
+
+	var wh := HBoxContainer.new()
+	wh.add_theme_constant_override("separation", 10)
+	_wave_hud_panel.add_child(wh)
+
+	_wave_status_lbl = Label.new()
+	_wave_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wave_status_lbl.add_theme_font_size_override("font_size", 12)
+	_wave_status_lbl.add_theme_color_override("font_color", Color("#C9F2E3"))
+	wh.add_child(_wave_status_lbl)
+
+	_dbg_spawn_btn = Button.new(); _dbg_spawn_btn.text = "Show Spawns: OFF"; _dbg_spawn_btn.custom_minimum_size = Vector2(124, 24); _dbg_spawn_btn.add_theme_font_size_override("font_size", 10)
+	_dbg_spawn_btn.pressed.connect(func():
+		if _pve_debug_overlay != null:
+			_pve_debug_overlay.show_spawn_positions = not _pve_debug_overlay.show_spawn_positions
+			_dbg_spawn_btn.text = "Show Spawns: ON" if _pve_debug_overlay.show_spawn_positions else "Show Spawns: OFF"
+	); wh.add_child(_dbg_spawn_btn)
+
+	_dbg_col_btn = Button.new(); _dbg_col_btn.text = "Show Collision: OFF"; _dbg_col_btn.custom_minimum_size = Vector2(126, 24); _dbg_col_btn.add_theme_font_size_override("font_size", 10)
+	_dbg_col_btn.pressed.connect(func():
+		if _pve_debug_overlay != null:
+			_pve_debug_overlay.show_enemy_collision = not _pve_debug_overlay.show_enemy_collision
+			_dbg_col_btn.text = "Show Collision: ON" if _pve_debug_overlay.show_enemy_collision else "Show Collision: OFF"
+	); wh.add_child(_dbg_col_btn)
+
+	_dbg_stats_btn = Button.new(); _dbg_stats_btn.text = "Enemy Stats: OFF"; _dbg_stats_btn.custom_minimum_size = Vector2(114, 24); _dbg_stats_btn.add_theme_font_size_override("font_size", 10)
+	_dbg_stats_btn.pressed.connect(func():
+		_show_enemy_stats_debug = not _show_enemy_stats_debug
+		if _pve_debug_overlay != null:
+			_pve_debug_overlay.show_enemy_stats = _show_enemy_stats_debug
+		_dbg_stats_btn.text = "Enemy Stats: ON" if _show_enemy_stats_debug else "Enemy Stats: OFF"
+	); wh.add_child(_dbg_stats_btn)
+
+	# Wave Transition Indicator Banner
+	_wave_banner_panel = PanelContainer.new()
+	_wave_banner_panel.anchor_left = 0.28
+	_wave_banner_panel.anchor_right = 0.72
+	_wave_banner_panel.offset_top = 98
+	_wave_banner_panel.offset_bottom = 142
+	_wave_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wave_banner_panel.visible = false
+	var bst := StyleBoxFlat.new()
+	bst.bg_color = Color(0.16, 0.22, 0.32, 0.92)
+	bst.set_border_width_all(2)
+	bst.border_color = Color("#58D1A3")
+	bst.set_corner_radius_all(8)
+	bst.set_content_margin_all(6)
+	_wave_banner_panel.add_theme_stylebox_override("panel", bst)
+	add_child(_wave_banner_panel)
+
+	_wave_banner_lbl = Label.new()
+	_wave_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_wave_banner_lbl.add_theme_font_size_override("font_size", 16)
+	_wave_banner_lbl.add_theme_color_override("font_color", Color("#F8F8F5"))
+	_wave_banner_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wave_banner_panel.add_child(_wave_banner_lbl)
+
+func _on_pve_stage_started(stage_name: String, total_waves: int, single_wave_mode: bool) -> void:
+	var suffix := " [Wave Debug]" if single_wave_mode else (" (%d Waves)" % total_waves)
+	_stage_label.text = "PvE — %s%s" % [stage_name, suffix]
+
+func _on_wave_started(wave_num: int, total_waves: int, wave_name: String, enemy_count: int) -> void:
+	if _wave_banner_panel != null:
+		_wave_banner_lbl.text = "WAVE %d / %d — %s (%d Enemies)" % [wave_num, total_waves, wave_name.to_upper(), enemy_count]
+		_wave_banner_panel.visible = true
+		_wave_banner_timer = 1.6
+
+func _on_wave_transition_started(next_wave_num: int, total_waves: int, next_wave_name: String, delay_sec: float) -> void:
+	if _wave_banner_panel != null:
+		_wave_banner_lbl.text = "WAVE CLEARED!  NEXT: WAVE %d / %d — %s (%.1fs)" % [next_wave_num, total_waves, next_wave_name.to_upper(), delay_sec]
+		_wave_banner_panel.visible = true
+		_wave_banner_timer = maxf(1.2, delay_sec)
 
 func _on_pause_pressed() -> void:
 	battle_manager.toggle_pause()

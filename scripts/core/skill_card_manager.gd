@@ -98,3 +98,19 @@ func remove_cards_for_unit(unit: Node) -> void:
 		changed = true
 	if changed:
 		hand_updated.emit(hand, get_next_card())
+
+func add_owner_card_if_missing(unit: Node) -> void:
+	if unit == null or unit.unit_data == null or unit.unit_data.ex_skill == null:
+		return
+	for c in hand:
+		if c.owner_unit == unit:
+			return
+	for c in queue:
+		if c.owner_unit == unit:
+			return
+	var entry := CardEntry.new(unit, unit.unit_data, unit.unit_data.ex_skill)
+	if hand.size() < hand_size:
+		hand.append(entry)
+	else:
+		queue.append(entry)
+	hand_updated.emit(hand, get_next_card())

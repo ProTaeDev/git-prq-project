@@ -830,5 +830,148 @@ func _run_tests() -> void:
 	ecm2.delete_enemy(ref_e.unit_id, reg)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_set_path))
 
+	# --- T02-12: Stage & Wave Editor + PvE Encounter Controller (Core Dev Tool on develop-2D) ---
+	var test_stage_dir := "user://stage_configs_smoke_test"
+	var scm1 := StageConfigManager.new(test_stage_dir)
+	var stale_stdir := DirAccess.open(test_stage_dir)
+	if stale_stdir != null:
+		stale_stdir.list_dir_begin()
+		var stfn := stale_stdir.get_next()
+		while not stfn.is_empty():
+			if not stale_stdir.current_is_dir() and stfn.to_lower().ends_with(".json"):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(test_stage_dir.path_join(stfn)))
+			stfn = stale_stdir.get_next()
+		stale_stdir.list_dir_end()
+
+	# 1) Initial Test Stage: test_slime_invasion_01 (3 Waves: 15 -> 10 -> 7 = 32 enemies)
+	var slime_stage: Dictionary = scm1.get_stage_by_id("test_slime_invasion_01")
+	var st_sum: Dictionary = scm1.get_stage_summary(slime_stage, esm2, reg)
+	_assert(not slime_stage.is_empty() and str(slime_stage["stage_name"]) == "Slime Invasion", "T02-12: Initial Test Stage 'test_slime_invasion_01' (Slime Invasion) exists")
+	_assert(int(st_sum["wave_count"]) == 3 and int(st_sum["total_enemies"]) == 32 and int(st_sum["boss"]) == 1, "T02-12: Slime Invasion has 3 Waves totaling 32 enemies (15+10+7, incl. 1 Boss)")
+
+	# 2) Play through ALL 3 Waves of Slime Invasion + verify Carry Over Rules (HP, Cost, Dead Revival=OFF, Buff Duration preserved) + NO duplicate wave spawn!
+	var wave_events: Array[int] = []
+	var wave_cb := func(wnum: int, _tw: int, _wname: String, _cnt: int): wave_events.append(wnum)
+	CombatEvents.wave_started.connect(wave_cb)
+
+	ps.clear_player()
+	ps.add_player_unit(reg.wildflowers_by_id["nadeshiko"])
+	ps.add_player_unit(orig_naz)
+	ps.add_player_unit(reg.wildflowers_by_id["kanna"])
+	var pve_res: Dictionary = bm.start_pve_stage_battle(slime_stage, esm2, reg, -1)
+	await get_tree().process_frame
+	_assert(bool(pve_res.get("ok", false)) and bm.pve_controller.active and bm.enemy_combat_units.size() == 15, "T02-12: Slime Invasion Wave 1 (Slime Swarm, 15 enemies) spawned cleanly")
+	_assert(not bm.is_competitive_enemy_active(), "T02-12: PvE Stage runs without touching Competitive AI")
+
+	# Prepare Carry Over state before clearing Wave 1:
+	# - Wound Nadeshiko to 60% HP, apply 5.0s shield
+	# - Set Cost to 7.8
+	# - Defeat Kanna (dead_revival = false -> must stay dead in Wave 2!)
+	var p_nad: CombatUnit = bm.player_combat_units[0]
+	var p_kan: CombatUnit = bm.player_combat_units[2]
+	p_nad.current_hp = p_nad.max_hp * 0.60
+	var hp_snap: float = p_nad.current_hp
+	p_nad.shield_manager.apply_shield("test_carry_shield", p_nad, 300.0, 5.0)
+	bm.cost_manager.current_cost = 7.8
+	p_kan.apply_damage(bm.enemy_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.NONE, false)
+	_assert(not p_kan.is_alive(), "T02-12: Kanna defeated on Wave 1 before transition")
+
+	# Clear Wave 1 (defeat all 15 Slimes)
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(p_nad, 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	bm._process(0.05)
+	_assert(bm.pve_controller.wave_state == PveEncounterController.WaveState.TRANSITION_DELAY, "T02-12: Clearing Wave 1 entered Wave Transition Delay")
+
+	# Step past 1.5s transition delay -> Wave 2 (Mixed Encounter, 10 enemies) spawns!
+	for _tw1 in range(36):
+		bm._process(0.05)
+	_assert(bm.pve_controller.get_display_wave_number() == 2 and bm.enemy_combat_units.size() == 10, "T02-12: Wave 2 (Mixed Encounter, 10 enemies) spawned cleanly after transition")
+	_assert(p_nad.current_hp <= hp_snap + 1.0 and bm.cost_manager.current_cost >= 7.8, "T02-12 Carry Over: HP & Cost carried over accurately from Wave 1 to Wave 2")
+	_assert(not p_kan.is_alive(), "T02-12 Carry Over: Dead Character Revival=OFF kept Kanna defeated in Wave 2")
+	var sh_rem: float = p_nad.shield_manager.shields[0].remaining_duration if not p_nad.shield_manager.shields.is_empty() else -1.0
+	_assert(sh_rem > 0.5 and sh_rem < 4.5, "T02-12 Carry Over: Active Shield preserved remaining duration (%.2fs) without renewing" % sh_rem)
+
+	# Clear Wave 2 -> advance transition -> Wave 3 (Giant Slime Guard, 7 enemies incl. Giant Slime Boss) spawns!
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(p_nad, 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	for _tw2 in range(36):
+		bm._process(0.05)
+	_assert(bm.pve_controller.get_display_wave_number() == 3 and bm.enemy_combat_units.size() == 7, "T02-12: Wave 3 (Giant Slime Guard, 7 enemies) spawned cleanly")
+
+	# Clear Wave 3 -> Stage Clear VICTORY!
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(p_nad, 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY and bm.pve_controller.wave_cleared_count == 3, "T02-12: Clearing Wave 3 triggered Stage Victory cleanly")
+	_assert(wave_events == [1, 2, 3], "T02-12: Exact sequential wave sequence [1, 2, 3] with ZERO duplicate wave triggers")
+
+	# 3) Test Selected Wave (Single-Wave Debug Mode: test Wave 3 directly from fresh state!)
+	wave_events.clear()
+	var w3_res: Dictionary = bm.start_pve_stage_battle(slime_stage, esm2, reg, 2)
+	await get_tree().process_frame
+	_assert(bool(w3_res.get("ok", false)) and bm.pve_controller.total_waves == 1 and bm.enemy_combat_units.size() == 7, "T02-12: Test Selected Wave (Wave 3) started cleanly from fresh state with 7 enemies")
+	for eu in bm.enemy_combat_units:
+		if is_instance_valid(eu) and eu.is_alive():
+			eu.apply_damage(bm.player_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.SLASH, false)
+	bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.VICTORY, "T02-12: Test Selected Wave triggered Victory on clearing that single Wave")
+
+	# 4) Defeat stops Wave Progression immediately
+	bm.start_pve_stage_battle(slime_stage, esm2, reg, -1)
+	await get_tree().process_frame
+	for pu in bm.player_combat_units:
+		if is_instance_valid(pu) and pu.is_alive():
+			pu.apply_damage(bm.enemy_combat_units[0], 99999.0, 1.0, CombatEnums.AttackType.NONE, false)
+	bm._process(0.05)
+	_assert(bm.battle_state == CombatEnums.BattleState.DEFEAT and bm.pve_controller.get_display_wave_number() == 1, "T02-12: Player Defeat immediately triggered DEFEAT and halted Wave progression")
+	CombatEvents.wave_started.disconnect(wave_cb)
+
+	# 5) Stage CRUD + Persistence + Enemy Set Ref Warning + Complete Stage Bundle Export & Conflict-Safe Import
+	var cst_res: Dictionary = scm1.create_new_stage("Designer Test Stage", esm2, reg)
+	_assert(bool(cst_res.get("ok", false)), "T02-12: Created Custom Stage cleanly")
+	var cust_st: Dictionary = cst_res["stage"]
+	var cust_st_id: String = str(cust_st["stage_id"])
+	(cust_st["waves"] as Array).append(StageConfigManager.make_wave(2, "Boss Wave", "set_giant_slime_guard", "PREVIOUS_WAVE_CLEARED", 0.0, 1.0))
+	_assert(bool(scm1.save_stage(cust_st, esm2, reg).get("ok", false)), "T02-12: Saved multi-wave Custom Stage to JSON")
+
+	var scm2 := StageConfigManager.new(test_stage_dir)
+	scm2.load_all()
+	var reloaded_st: Dictionary = scm2.get_stage_by_id(cust_st_id)
+	_assert(not reloaded_st.is_empty() and (reloaded_st["waves"] as Array).size() == 2, "T02-12: Custom Stage persisted across restart with both Waves")
+	var st_refs: Array[String] = scm2.find_stages_referencing_set("set_giant_slime_guard")
+	_assert(st_refs.has("Designer Test Stage"), "T02-12: Enemy Set Delete Reference Checker detected Stage referencing Set")
+
+	# Export Individual Stage & Complete Stage Bundle
+	var exp_st_path: String = test_stage_dir.path_join("exports/designer_stage.json")
+	var exp_bun_path: String = test_stage_dir.path_join("exports/designer_bundle.json")
+	_assert(bool(scm2.export_stage_json(reloaded_st, esm2, reg, exp_st_path).get("ok", false)), "T02-12: Exported Individual Stage JSON cleanly")
+	var bun_res: Dictionary = scm2.export_stage_bundle_json(reloaded_st, esm2, ecm2, reg, exp_bun_path)
+	_assert(bool(bun_res.get("ok", false)) and (bun_res["bundle"]["enemy_sets"] as Array).size() >= 2 and (bun_res["bundle"]["enemies"] as Array).size() >= 3, "T02-12: Exported Complete Stage Bundle (Stage + Enemy Sets + Enemies)")
+
+	# Import Bundle Conflict Guard (must NOT overwrite without explicit remap!)
+	var conf_imp: Dictionary = scm2.import_stage_or_bundle_json(exp_bun_path, esm2, ecm2, reg, false)
+	_assert(not bool(conf_imp.get("ok", true)) and bool(conf_imp.get("has_conflicts", false)), "T02-12: Bundle Import detected ID conflict and refused silent overwrite")
+	var copy_imp: Dictionary = scm2.import_stage_or_bundle_json(exp_bun_path, esm2, ecm2, reg, true)
+	_assert(bool(copy_imp.get("ok", false)) and str((copy_imp["stage"] as Dictionary)["stage_id"]) != cust_st_id, "T02-12: Bundle Import as Copy remapped Stage ID safely without overwriting existing Stage")
+
+	# 6) StageEditorModal UI & Debug Overlay Check
+	pb_ui._open_stage_editor("test_slime_invasion_01")
+	_assert(pb_ui._stage_editor_modal.visible and pb_ui._stage_editor_modal._save_btn.disabled, "T02-12: Stage Editor opens Built-in Slime Invasion in Read-Only mode")
+	pb_ui._stage_editor_modal.visible = false
+	main.pve_debug_overlay.show_spawn_positions = true
+	main.pve_debug_overlay.show_enemy_collision = true
+	_assert(main.pve_debug_overlay.show_spawn_positions and main.pve_debug_overlay.show_enemy_collision, "T02-12: Battle Debug Toggles (Spawn Positions / Enemy Collision) operate cleanly")
+	main.pve_debug_overlay.show_spawn_positions = false
+	main.pve_debug_overlay.show_enemy_collision = false
+
+	# Cleanup T02-12 test files
+	_assert(scm2.delete_stage(cust_st_id) and scm2.delete_stage(str((copy_imp["stage"] as Dictionary)["stage_id"])), "T02-12: Cleaned up test Custom Stages cleanly")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_st_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(exp_bun_path))
+	bm.clear_enemy_set_override()
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

@@ -30,3 +30,8 @@ signal status_removed(target: Node, effect_type: CombatEnums.StatusEffectType)
 
 signal unit_defeated(unit: Node, killer: Node)
 signal focus_target_changed(target: Node)
+
+# T02-12 PvE Stage & Wave Events
+signal pve_stage_started(stage_name: String, total_waves: int, single_wave_mode: bool)
+signal wave_started(wave_number: int, total_waves: int, wave_name: String, enemy_count: int)
+signal wave_transition_started(next_wave_number: int, total_waves: int, next_wave_name: String, delay_sec: float)
