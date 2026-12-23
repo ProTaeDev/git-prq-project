@@ -62,14 +62,14 @@ func can_unit_retreat(config: BattleConfig) -> bool:
 	return unit.get_effective_attack_range() >= config.retreat_min_attack_range
 
 ## Records ONLY real post-shield HP damage into the rolling pressure window.
-## Shielded hits (hp_damage == 0) never reach this method; light chip hits (< 4% Max HP) never count as Heavy Hits.
+## - Shielded hits (hp_damage == 0) NEVER reach this method.
+## - Condition A (Swarm / Burst HP Drop >= 20% in 3s) counts ALL real HP loss so Slime swarms eating 20%+ HP trigger retreat!
+## - Single/few light chip hits (< 4% each, total < 20%) still NEVER trigger retreat!
+## - Condition B (Heavy Multi-Hit) counts ONLY heavy hits >= 5% Max HP (ignoring light chip hits < 4%).
 func record_hp_damage_taken(hp_damage: float, unit_max_hp: float, config: BattleConfig) -> void:
 	if hp_damage <= 0.0 or unit_max_hp <= 0.0 or not can_unit_retreat(config):
 		return
 	var loss_ratio: float = hp_damage / unit_max_hp
-	if loss_ratio < config.retreat_chip_ignore_ratio:
-		# Ignore chip / tickle hits (< 4% Max HP) so weak rapid hits never trigger panic retreat!
-		return
 	_recent_hp_hits.append({ "time": _ai_clock, "ratio": loss_ratio })
 	_prune_damage_window(config.retreat_window_sec)
 	if _retreat_active or _retreat_cooldown > 0.0:
@@ -79,11 +79,11 @@ func record_hp_damage_taken(hp_damage: float, unit_max_hp: float, config: Battle
 	for h in _recent_hp_hits:
 		var r: float = float(h["ratio"])
 		total_loss += r
-		if r >= config.retreat_heavy_hit_ratio:
+		if r >= config.retreat_heavy_hit_ratio and r >= config.retreat_chip_ignore_ratio:
 			heavy_hits += 1
-	var burst_trigger: bool = total_loss >= config.retreat_burst_hp_loss_ratio
+	var burst_or_swarm_trigger: bool = total_loss >= config.retreat_burst_hp_loss_ratio
 	var multi_trigger: bool = (heavy_hits >= config.retreat_heavy_hit_count and total_loss >= config.retreat_multi_hit_hp_loss_ratio)
-	if burst_trigger or multi_trigger:
+	if burst_or_swarm_trigger or multi_trigger:
 		# Queue retreat: Action Completion Guard waits until current attack/skill finishes!
 		_retreat_pending = true
 
@@ -100,8 +100,11 @@ func _begin_retreat(all_units: Array, config: BattleConfig) -> void:
 	_recent_hp_hits.clear()
 	_in_attack_stance = false
 
-	# Find nearest alive opponent to retreat away from
+	# Compute threat centroid of nearby enemies (within 3.0 Battle Units) so we retreat away from the SWARM pack, not into it!
 	var opponents := TargetingSystem.get_opponents(unit, all_units)
+	var u_px: float = config.battle_unit_pixels
+	var threat_sum := Vector2.ZERO
+	var threat_count: int = 0
 	var nearest_opp: Node2D = null
 	var min_d: float = INF
 	for opp in opponents:
@@ -110,17 +113,20 @@ func _begin_retreat(all_units: Array, config: BattleConfig) -> void:
 		if d < min_d:
 			min_d = d
 			nearest_opp = o2d
+		if d <= u_px * 3.0:
+			threat_sum += o2d.global_position
+			threat_count += 1
 
+	var threat_center: Vector2 = (threat_sum / float(threat_count)) if threat_count > 0 else (nearest_opp.global_position if nearest_opp != null else unit.global_position + Vector2(120.0, 0.0))
 	var retreat_dir_x: float = -1.0 if unit.faction == CombatEnums.Faction.PLAYER else 1.0
 	var away_y: float = 0.0
 	if nearest_opp != null:
-		var dx: float = unit.global_position.x - nearest_opp.global_position.x
-		if absf(dx) > 10.0:
+		var dx: float = unit.global_position.x - threat_center.x
+		if absf(dx) > 18.0:
 			retreat_dir_x = 1.0 if dx > 0.0 else -1.0
-		var dy: float = unit.global_position.y - nearest_opp.global_position.y
+		var dy: float = unit.global_position.y - threat_center.y
 		away_y = (1.0 if dy >= 0.0 else -1.0) * 65.0
 
-	var u_px: float = config.battle_unit_pixels
 	var desired_dist: float = config.retreat_distance_units * u_px
 	# Cap retreat so we don't run further than our own attack_range from the nearest enemy!
 	if nearest_opp != null:

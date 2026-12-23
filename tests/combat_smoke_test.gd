@@ -1523,11 +1523,25 @@ func _run_tests() -> void:
 	_assert(not r_kan.ai.is_retreating(), "Retreat AI: 6 shielded hits (0 real HP loss) did NOT trigger retreat")
 	r_kan.shield_manager.clear_all()
 
-	# 2) Chip / light damage (< 4% Max HP per hit) -> MUST NOT trigger retreat!
-	for _ch_i in range(8):
+	# 2) Few light chip hits (6 x 2% = 12% < 20%, 0 heavy hits) -> MUST NOT trigger retreat!
+	for _ch_i in range(6):
 		r_kan.apply_damage(r_boss, r_kan.max_hp * 0.02, 1.0, CombatEnums.AttackType.STRIKE, false)
 	bm._process(0.05)
-	_assert(not r_kan.ai.is_retreating(), "Retreat AI: 8 light chip hits (2%% each) did NOT trigger retreat")
+	_assert(not r_kan.ai.is_retreating(), "Retreat AI: 6 light chip hits (12%% total < 20%%) did NOT trigger retreat")
+
+	# 2b) Slime Swarm rapid chip hits totaling >= 20% real HP loss (6 more x 2% -> 24% total in 3s) -> MUST trigger retreat!
+	r_kan.cancel_normal_attack()
+	var kan_x_swarm: float = r_kan.global_position.x
+	for _sw_i in range(6):
+		r_kan.apply_damage(r_boss, r_kan.max_hp * 0.02, 1.0, CombatEnums.AttackType.STRIKE, false)
+	for _rk_sw in range(6):
+		bm._process(0.05)
+	_assert(r_kan.ai.is_retreating() and r_kan.global_position.x < kan_x_swarm - 15.0, "Retreat AI (Swarm): 12 rapid Slime hits totaling 24%% real HP loss triggered retreat!")
+
+	# Reset Kanna retreat cooldown cleanly before Condition A single-burst test
+	r_kan.ai.reset(0.0)
+	r_kan.current_hp = r_kan.max_hp
+	r_kan.global_position = Vector2(20.0, 380.0)
 
 	# 3) Option A Role Guard: Guardian (Nadeshiko) & Melee Fighter (Nazuna) NEVER retreat even on 30% burst!
 	r_nad.apply_damage(r_boss, r_nad.max_hp * 0.30, 1.0, CombatEnums.AttackType.STRIKE, false)
