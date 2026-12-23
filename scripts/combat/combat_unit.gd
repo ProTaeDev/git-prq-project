@@ -355,6 +355,9 @@ func apply_damage(source: Node, raw_damage: float, type_multiplier: float, attac
 			current_hp = maxf(0.0, current_hp - hp_damage)
 		_hit_flash_timer = 0.14
 		_hit_recoil_timer = 0.12
+		# Feed ONLY real post-shield HP damage into Damage-Weighted Retreat AI (shielded 0-HP hits NEVER trigger retreat!)
+		if ai != null and battle_manager != null and battle_manager.config != null:
+			ai.record_hp_damage_taken(hp_damage, max_hp, battle_manager.config)
 
 	CombatEvents.damage_applied.emit(source, self, hp_damage, absorbed, type_multiplier, attack_type, is_skill)
 

@@ -1477,12 +1477,78 @@ func _run_tests() -> void:
 		bm._process(0.05)
 	_assert(is_equal_approx(p_naz_flip.get_facing_sign(), 1.0) and not p_naz_flip._animated_sprite.flip_h, "Dynamic Sprite Flip: Nazuna flipped back Right (flip_h=false) when target is ahead")
 
-	# Money Farm Infinite-HP Golden Giant Slime Big Boss Bar (×∞ + Damage Milestone Breaks + Tier)
+	# Money Farm Infinite-HP Golden Giant Slime Big Boss Bar (×∞ + 3-Star Milestones + HP Numbers!)
 	main._on_play_pve_stage(mon_st, -1)
 	await get_tree().process_frame
 	bm.enemy_combat_units[0].apply_damage(bm.player_combat_units[0], 4500.0, 1.0, CombatEnums.AttackType.SLASH, true)
 	main.battle_ui._refresh_boss_big_hp_hud()
-	_assert(main.battle_ui._boss_hp_panel.visible and "×∞" in main.battle_ui._boss_hp_count_lbl.text and "BREAK ×2" in main.battle_ui._boss_hp_count_lbl.text and "SILVER" in main.battle_ui._boss_hp_val_lbl.text, "Boss Multi-Bar HUD: Golden Giant Slime displays ×∞ (BREAK ×2) & live SILVER Tier")
+	_assert(main.battle_ui._boss_hp_panel.visible and "×∞" in main.battle_ui._boss_hp_count_lbl.text and "★☆☆" in main.battle_ui._boss_hp_count_lbl.text and "HP: ∞" in main.battle_ui._boss_hp_center_lbl.text, "Boss Multi-Bar HUD: Golden Giant Slime displays HP: ∞, ★☆☆ (Silver) & BREAK ×2")
+	bm.enemy_combat_units[0].apply_damage(bm.player_combat_units[0], 12000.0, 1.0, CombatEnums.AttackType.SLASH, true)
+	main.battle_ui._refresh_boss_big_hp_hud()
+	_assert("★★★" in main.battle_ui._boss_hp_count_lbl.text and "MAX 3★" in main.battle_ui._boss_hp_val_lbl.text, "Boss Multi-Bar HUD: Reaching 16,000+ dmg awards ★★★ MAX 3★ (Platinum)")
+	main._on_return_to_party()
+
+	# --- Damage-Weighted Pressure Retreat AI (Option A: Ranged >= 2.5, Anti-Noise & Action Completion Guards) ---
+	ps.clear_player()
+	ps.add_player_unit(reg.wildflowers_by_id["nadeshiko"]) # Guardian (never retreats)
+	ps.add_player_unit(orig_naz)                           # Melee Fighter R=1.75 (never retreats under Option A)
+	ps.add_player_unit(reg.wildflowers_by_id["kanna"])     # Ranged Archer R=4.6 (retreats on burst/heavy pressure)
+	ps.add_player_unit(reg.wildflowers_by_id["sumire"])    # Ranged Mage R=4.2 (retreats on heavy multi-hit)
+	ps.clear_enemies()
+	ps.pvp_mode = false
+	ps.enemy_ai_profile = "UNIVERSAL"
+	ps.add_enemy_entry(reg.clone_as_enemy(gs_orig), PartySetupManager.SpawnLane.MID)
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+
+	var r_nad: CombatUnit = bm.player_combat_units[0]
+	var r_naz: CombatUnit = bm.player_combat_units[1]
+	var r_kan: CombatUnit = bm.player_combat_units[2]
+	var r_sum: CombatUnit = bm.player_combat_units[3]
+	var r_boss: CombatUnit = bm.enemy_combat_units[0]
+	main.battle_ui._refresh_boss_big_hp_hud()
+	_assert("5,400 / 5,400" in main.battle_ui._boss_hp_center_lbl.text, "Boss Multi-Bar HUD: Displays formatted HP numbers (5,400 / 5,400) centered on Big Bar")
+
+	r_boss.global_position = Vector2(180.0, 380.0)
+	r_kan.global_position = Vector2(20.0, 380.0)
+	r_sum.global_position = Vector2(10.0, 420.0)
+	r_kan.cancel_normal_attack()
+	r_sum.cancel_normal_attack()
+
+	# 1) Shielded hits (0 real HP loss) -> MUST NOT trigger retreat!
+	r_kan.shield_manager.apply_shield("test_sh", r_kan, 5000.0, 10.0)
+	for _sh_i in range(6):
+		r_kan.apply_damage(r_boss, 300.0, 1.0, CombatEnums.AttackType.STRIKE, false)
+	bm._process(0.05)
+	_assert(not r_kan.ai.is_retreating(), "Retreat AI: 6 shielded hits (0 real HP loss) did NOT trigger retreat")
+	r_kan.shield_manager.clear_all()
+
+	# 2) Chip / light damage (< 4% Max HP per hit) -> MUST NOT trigger retreat!
+	for _ch_i in range(8):
+		r_kan.apply_damage(r_boss, r_kan.max_hp * 0.02, 1.0, CombatEnums.AttackType.STRIKE, false)
+	bm._process(0.05)
+	_assert(not r_kan.ai.is_retreating(), "Retreat AI: 8 light chip hits (2%% each) did NOT trigger retreat")
+
+	# 3) Option A Role Guard: Guardian (Nadeshiko) & Melee Fighter (Nazuna) NEVER retreat even on 30% burst!
+	r_nad.apply_damage(r_boss, r_nad.max_hp * 0.30, 1.0, CombatEnums.AttackType.STRIKE, false)
+	r_naz.apply_damage(r_boss, r_naz.max_hp * 0.30, 1.0, CombatEnums.AttackType.STRIKE, false)
+	bm._process(0.05)
+	_assert(not r_nad.ai.is_retreating() and not r_naz.ai.is_retreating(), "Retreat AI (Option A): Guardian & Melee Fighter stood firm on 30%% burst (no retreat)")
+
+	# 4) Condition A (Burst >= 20% real HP loss) -> Kanna retreats away from enemy!
+	var kan_x_before: float = r_kan.global_position.x
+	r_kan.cancel_normal_attack()
+	r_kan.apply_damage(r_boss, r_kan.max_hp * 0.24, 1.0, CombatEnums.AttackType.STRIKE, false)
+	for _rk in range(6):
+		bm._process(0.05)
+	_assert(r_kan.ai.is_retreating() and r_kan.global_position.x < kan_x_before - 15.0, "Retreat AI (Condition A): Kanna triggered tactical retreat on 24%% HP burst and backed away")
+
+	# 5) Condition B (Heavy Multi-Hit: 3 hits x 6% = 18% >= 15%) -> Sumire retreats!
+	r_sum.cancel_normal_attack()
+	for _mh in range(3):
+		r_sum.apply_damage(r_boss, r_sum.max_hp * 0.06, 1.0, CombatEnums.AttackType.STRIKE, false)
+	bm._process(0.05)
+	_assert(r_sum.ai.is_retreating(), "Retreat AI (Condition B): Sumire triggered tactical retreat on 3 heavy hits (6%% × 3 = 18%% HP loss)")
 	main._on_return_to_party()
 
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())

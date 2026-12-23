@@ -100,6 +100,7 @@ var _boss_hp_bar_next: ColorRect
 var _boss_hp_bar_cur: ColorRect
 var _boss_hp_bar_shield: ColorRect
 var _boss_hp_ticks: Control
+var _boss_hp_center_lbl: Label
 
 func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> void:
 	battle_manager = p_battle_manager
@@ -1008,6 +1009,13 @@ func _refresh_unit_bar(unit: CombatUnit, bar_root: Control) -> void:
 			unit.get_effective_atk(),
 			unit.unit_data.attack_range,
 		])
+	elif unit.faction == CombatEnums.Faction.ENEMY and (unit.unit_data.enemy_tier == CombatEnums.EnemyTier.BOSS or unit.unit_data.unit_class == CombatEnums.UnitClass.BOSS):
+		if unit.behavior_hp_mode == "INFINITE":
+			tags.append("HP: ∞")
+		else:
+			tags.append("HP %s / %s" % [_fmt_int(unit.current_hp), _fmt_int(unit.max_hp)])
+	if unit.ai != null and unit.ai.is_retreating():
+		tags.append("RETREAT")
 	if unit.is_casting_skill:
 		tags.append("RECOVER" if unit.is_in_skill_recovery else "CASTING")
 	if unit.status_manager.has_effect(CombatEnums.StatusEffectType.SLOW):
@@ -1361,8 +1369,11 @@ func _on_battle_ended(victory: bool, reason: String) -> void:
 				var t_limit: float = battle_manager.battle_timer.duration if battle_manager.battle_timer != null else 60.0
 				var dps: float = st.get_average_dps(maxf(0.1, clear_s))
 				var mon_r := CombatStatsTracker.compute_money_reward_preview(scfg, st.total_player_damage)
-				lines.append("Time Limit: %.0fs  |  Average DPS: %.1f / s  |  Highest Single Hit: %.0f (%s)" % [
-					t_limit, dps, st.highest_single_damage, st.highest_single_source if not st.highest_single_source.is_empty() else "-"
+				lines.append("Rating: %s  [%s]  |  Time Limit: %.0fs  |  Average DPS: %.1f / s" % [
+					str(mon_r["star_text"]), str(mon_r["tier_name"]).to_upper(), t_limit, dps
+				])
+				lines.append("Highest Single Hit: %.0f (%s)" % [
+					st.highest_single_damage, st.highest_single_source if not st.highest_single_source.is_empty() else "-"
 				])
 				if not st.skill_timeline.is_empty():
 					var tl_parts: Array[String] = []
@@ -1374,6 +1385,9 @@ func _on_battle_ended(victory: bool, reason: String) -> void:
 				lines.append("Tier: [%s]  |  Money Reward Preview: +%d Gold  (Base %d + Dmg %d + Tier %d)" % [
 					str(mon_r["tier_name"]).to_upper(), int(mon_r["total_money"]), int(mon_r["base_money"]), int(mon_r["damage_bonus"]), int(mon_r["tier_bonus"])
 				])
+			else:
+				var st_stars: int = CombatStatsTracker.compute_stage_stars(victory, alive_p, total_p)
+				lines.append("Stage Rating: %s (%d/3 Stars)" % [CombatStatsTracker.format_stars(st_stars), st_stars])
 	else:
 		lines.append("Stage Clear Time: %.2fs" % clear_s)
 	_result_reason.text = "\n".join(lines)
@@ -1470,9 +1484,9 @@ func _build_pve_wave_hud() -> void:
 	_boss_hp_count_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bh_top.add_child(_boss_hp_count_lbl)
 
-	# Layered Multi-Bar Track (Background -> Next Bar Color -> Active Bar Color -> Shield -> 5-Segment Dividers)
+	# Layered Multi-Bar Track (Background -> Next Bar Color -> Active Bar Color -> Shield -> 5-Segment Dividers -> Centered HP Number)
 	_boss_hp_bar_bg = Control.new()
-	_boss_hp_bar_bg.custom_minimum_size = Vector2(0, 18)
+	_boss_hp_bar_bg.custom_minimum_size = Vector2(0, 22)
 	_boss_hp_bar_bg.clip_contents = true
 	_boss_hp_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bhv.add_child(_boss_hp_bar_bg)
@@ -1511,6 +1525,17 @@ func _build_pve_wave_hud() -> void:
 	_boss_hp_ticks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_boss_hp_ticks.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_hp_bar_bg.add_child(_boss_hp_ticks)
+
+	_boss_hp_center_lbl = Label.new()
+	_boss_hp_center_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_boss_hp_center_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_hp_center_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_boss_hp_center_lbl.add_theme_font_size_override("font_size", 13)
+	_boss_hp_center_lbl.add_theme_color_override("font_color", Color("#FFFFFF"))
+	_boss_hp_center_lbl.add_theme_color_override("font_outline_color", Color("#120E1A"))
+	_boss_hp_center_lbl.add_theme_constant_override("outline_size", 4)
+	_boss_hp_center_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_bar_bg.add_child(_boss_hp_center_lbl)
 
 	# Wave Transition Indicator Banner (positioned cleanly below Boss Bar)
 	_wave_banner_panel = PanelContainer.new()
@@ -1617,24 +1642,31 @@ func _refresh_boss_big_hp_hud() -> void:
 	_boss_hp_name_lbl.text = "♛ %s   [%s]" % [u.display_name.to_upper(), def_tag]
 
 	if active_boss.behavior_hp_mode == "INFINITE":
-		# Money Farm Infinite-HP Boss: show x∞ badge + Looping Golden Damage Milestone Bar (every 2,000 dmg = 1 bar break!)
+		# Money Farm Infinite-HP Boss: show x∞ + 3-Star Milestone Rating (★/★★/★★★) + Looping Golden Damage Bar!
 		var total_dmg: float = battle_manager.stats_tracker.total_player_damage if battle_manager.stats_tracker != null else 0.0
 		var bar_step: float = 2000.0
 		var bars_broken: int = int(floor(total_dmg / bar_step))
 		var cur_fill: float = clampf(fmod(total_dmg, bar_step) / bar_step, 0.0, 1.0)
 		var tier_txt := "BRONZE"
+		var star_txt := "☆☆☆"
+		var next_txt := ""
 		if battle_manager.pve_controller != null and battle_manager.pve_controller.active:
 			var mon := CombatStatsTracker.compute_money_reward_preview(battle_manager.pve_controller.stage_config, total_dmg)
 			tier_txt = str(mon["tier_name"]).to_upper()
-		_boss_hp_count_lbl.text = "×∞  (BREAK ×%d)" % bars_broken
-		_boss_hp_val_lbl.text = "TOTAL DMG: %.0f  •  TIER: [%s]" % [total_dmg, tier_txt]
+			star_txt = str(mon["star_text"])
+			var next_d: float = float(mon.get("next_star_damage", -1.0))
+			next_txt = "  •  NEXT ★: %s" % _fmt_int(next_d) if next_d > 0.0 else "  •  MAX 3★!"
+		_boss_hp_count_lbl.text = "%s  ×∞ (BREAK ×%d)" % [star_txt, bars_broken]
+		_boss_hp_val_lbl.text = "DMG: %s  •  TIER: [%s]%s" % [_fmt_int(total_dmg), tier_txt, next_txt]
+		if _boss_hp_center_lbl != null:
+			_boss_hp_center_lbl.text = "HP: ∞   |   TOTAL DMG: %s" % _fmt_int(total_dmg)
 		_boss_hp_bar_next.color = _get_boss_bar_layer_color(bars_broken).darkened(0.45)
 		_boss_hp_bar_cur.color = _get_boss_bar_layer_color(bars_broken + 1)
 		_boss_hp_bar_cur.anchor_right = cur_fill
 		_boss_hp_bar_shield.anchor_right = 0.0
 		return
 
-	# Standard Multi-Bar Boss (e.g. x5 stacked HP bars)
+	# Standard Multi-Bar Boss (e.g. x5 stacked HP bars) with bold formatted HP numbers directly ON the bar!
 	var total_bars: int = maxi(1, u.boss_hp_bars)
 	var hp_per_bar: float = maxf(1.0, active_boss.max_hp / float(total_bars))
 	var cur_hp: float = clampf(active_boss.current_hp, 0.0, active_boss.max_hp)
@@ -1643,13 +1675,27 @@ func _refresh_boss_big_hp_hud() -> void:
 	var fill_ratio: float = clampf(cur_bar_hp / hp_per_bar, 0.0, 1.0)
 
 	_boss_hp_count_lbl.text = "×%d" % bars_left
-	_boss_hp_val_lbl.text = "%.0f / %.0f" % [cur_hp, active_boss.max_hp]
+	_boss_hp_val_lbl.text = "%s / %s  (%.0f%%)" % [_fmt_int(cur_hp), _fmt_int(active_boss.max_hp), (cur_hp / maxf(1.0, active_boss.max_hp)) * 100.0]
+	if _boss_hp_center_lbl != null:
+		_boss_hp_center_lbl.text = "%s / %s" % [_fmt_int(cur_hp), _fmt_int(active_boss.max_hp)]
 	_boss_hp_bar_cur.color = _get_boss_bar_layer_color(bars_left - 1)
 	_boss_hp_bar_next.color = _get_boss_bar_layer_color(bars_left - 2) if bars_left > 1 else Color(0.06, 0.05, 0.09, 0.0)
 	_boss_hp_bar_cur.anchor_right = fill_ratio
 
 	var sh: float = active_boss.shield_manager.get_total_shield() if active_boss.shield_manager != null else 0.0
 	_boss_hp_bar_shield.anchor_right = clampf(sh / hp_per_bar, 0.0, 1.0)
+
+static func _fmt_int(val: float) -> String:
+	var n: int = int(round(maxf(0.0, val)))
+	var s: String = str(n)
+	var out: String = ""
+	var cnt: int = 0
+	for i in range(s.length() - 1, -1, -1):
+		if cnt > 0 and cnt % 3 == 0:
+			out = "," + out
+		out = s[i] + out
+		cnt += 1
+	return out
 
 class _BossBarTickOverlay extends Control:
 	func _draw() -> void:

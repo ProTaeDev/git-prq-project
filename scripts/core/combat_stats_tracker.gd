@@ -132,17 +132,42 @@ static func compute_money_reward_preview(stage_cfg: Dictionary, total_damage: fl
 	])
 	var tier_name: String = "Bronze"
 	var tier_bonus: int = 0
-	for tv in tiers:
+	var stars: int = 0
+	var next_star_dmg: float = -1.0
+	for ti in range(tiers.size()):
+		var tv = tiers[ti]
 		if tv is Dictionary:
 			var td: Dictionary = tv
-			if total_damage >= float(td.get("min_damage", 0.0)):
+			var req: float = float(td.get("min_damage", 0.0))
+			if total_damage >= req:
 				tier_name = str(td.get("name", "Bronze"))
 				tier_bonus = int(td.get("bonus_money", 0))
+				stars = clampi(ti, 0, 3) # Bronze=0★, Silver=1★, Gold=2★, Platinum=3★
+			elif next_star_dmg < 0.0:
+				next_star_dmg = req
 	var dmg_bonus: int = int(floor(maxf(0.0, total_damage) / 1000.0)) * per_1k
 	return {
 		"tier_name": tier_name,
+		"stars": stars,
+		"star_text": format_stars(stars),
+		"next_star_damage": next_star_dmg,
 		"base_money": base_money,
 		"damage_bonus": dmg_bonus,
 		"tier_bonus": tier_bonus,
 		"total_money": base_money + dmg_bonus + tier_bonus,
 	}
+
+static func format_stars(stars: int) -> String:
+	var s := clampi(stars, 0, 3)
+	return "★".repeat(s) + "☆".repeat(3 - s)
+
+static func compute_stage_stars(victory: bool, alive_players: int, total_players: int) -> int:
+	if not victory:
+		return 0
+	if total_players <= 0:
+		return 3
+	if alive_players >= total_players:
+		return 3
+	if alive_players >= maxi(1, total_players - 1):
+		return 2
+	return 1

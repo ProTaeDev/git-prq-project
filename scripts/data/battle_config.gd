@@ -41,6 +41,19 @@ extends Resource
 @export_group("Targeting")
 @export var enable_focus_target: bool = true
 
+@export_group("Tactical Retreat AI (Damage-Weighted Pressure)")
+@export var retreat_enabled: bool = true
+@export var retreat_min_attack_range: float = 2.5 ## Option A: Only Ranged / Middle-Back (range >= 2.5); Guardians & Melee Frontline stand firm
+@export var retreat_window_sec: float = 3.0       ## Rolling damage evaluation window
+@export var retreat_burst_hp_loss_ratio: float = 0.20 ## Condition A: >= 20% real HP lost in window
+@export var retreat_heavy_hit_ratio: float = 0.05     ## Condition B: single hit >= 5% real HP loss
+@export var retreat_heavy_hit_count: int = 3          ## Condition B: >= 3 heavy hits in window
+@export var retreat_multi_hit_hp_loss_ratio: float = 0.15 ## Condition B: combined real HP loss >= 15%
+@export var retreat_chip_ignore_ratio: float = 0.04   ## Hits < 4% Max HP ignored as chip damage
+@export var retreat_distance_units: float = 2.2       ## Target retreat distance (~209 px, clamped inside attack_range)
+@export var retreat_max_duration_sec: float = 1.0     ## Max time spent retreating per trigger
+@export var retreat_cooldown_sec: float = 5.0         ## Cooldown preventing retreat loop
+
 @export_group("Brand Colors")
 @export var color_violet: Color = Color("#7953B5")
 @export var color_emerald: Color = Color("#25966B")
