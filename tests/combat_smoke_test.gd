@@ -1439,5 +1439,51 @@ func _run_tests() -> void:
 	pb_ui.character_artwork_manager = main.character_artwork_manager
 	main.battle_ui.set_artwork_manager(main.character_artwork_manager)
 
+	# --- T03 Polish: Large Boss Multi-Bar HP HUD (x5 / x∞) & Dynamic Horizontal Sprite Flip ---
+	ps.clear_player()
+	ps.add_player_unit(orig_naz)
+	ps.clear_enemies()
+	ps.pvp_mode = false
+	ps.enemy_ai_profile = "UNIVERSAL"
+	ps.add_enemy_entry(reg.clone_as_enemy(gs_orig), PartySetupManager.SpawnLane.MID)
+	main._on_start_battle(stage4, CombatEnums.GameMode.SANDBOX)
+	await get_tree().process_frame
+
+	var p_naz_flip: CombatUnit = bm.player_combat_units[0]
+	var e_boss_bar: CombatUnit = bm.enemy_combat_units[0]
+	main.battle_ui._refresh_boss_big_hp_hud()
+	_assert(main.battle_ui._boss_hp_panel.visible and main.battle_ui._boss_hp_count_lbl.text == "×5", "Boss Multi-Bar HUD: Displays Large Top Boss Bar at ×5 full HP")
+	e_boss_bar.current_hp = e_boss_bar.max_hp * 0.50
+	main.battle_ui._refresh_boss_big_hp_hud()
+	_assert(main.battle_ui._boss_hp_count_lbl.text == "×3", "Boss Multi-Bar HUD: Drops cleanly to ×3 at 50%% Boss HP")
+	e_boss_bar.current_hp = e_boss_bar.max_hp * 0.10
+	main.battle_ui._refresh_boss_big_hp_hud()
+	_assert(main.battle_ui._boss_hp_count_lbl.text == "×1", "Boss Multi-Bar HUD: Drops cleanly to ×1 on final HP bar")
+
+	# Dynamic Facing Flip using SAME SpriteFrames (Nazuna behind Boss flips Left, then flips Right when Boss is ahead!)
+	e_boss_bar.global_position = Vector2(100.0, 380.0)
+	p_naz_flip.global_position = Vector2(260.0, 380.0)
+	p_naz_flip.clear_pending_targets()
+	for _fl in range(6):
+		bm._process(0.05)
+	_assert(is_equal_approx(p_naz_flip.get_facing_sign(), -1.0) and p_naz_flip._animated_sprite.flip_h, "Dynamic Sprite Flip: Nazuna flipped Left (flip_h=true) when target is to her left using same sprite")
+	# Pure vertical offset within deadzone must NOT flip
+	p_naz_flip.set_facing_toward_x(p_naz_flip.global_position.x + 6.0)
+	_assert(is_equal_approx(p_naz_flip.get_facing_sign(), -1.0), "Dynamic Sprite Flip: Pure vertical / deadzone offset does NOT jitter-flip sprite")
+	# Target ahead (+X) flips back Right naturally once current swing finishes
+	e_boss_bar.current_hp = e_boss_bar.max_hp
+	e_boss_bar.global_position = Vector2(440.0, 380.0)
+	for _fr in range(18):
+		bm._process(0.05)
+	_assert(is_equal_approx(p_naz_flip.get_facing_sign(), 1.0) and not p_naz_flip._animated_sprite.flip_h, "Dynamic Sprite Flip: Nazuna flipped back Right (flip_h=false) when target is ahead")
+
+	# Money Farm Infinite-HP Golden Giant Slime Big Boss Bar (×∞ + Damage Milestone Breaks + Tier)
+	main._on_play_pve_stage(mon_st, -1)
+	await get_tree().process_frame
+	bm.enemy_combat_units[0].apply_damage(bm.player_combat_units[0], 4500.0, 1.0, CombatEnums.AttackType.SLASH, true)
+	main.battle_ui._refresh_boss_big_hp_hud()
+	_assert(main.battle_ui._boss_hp_panel.visible and "×∞" in main.battle_ui._boss_hp_count_lbl.text and "BREAK ×2" in main.battle_ui._boss_hp_count_lbl.text and "SILVER" in main.battle_ui._boss_hp_val_lbl.text, "Boss Multi-Bar HUD: Golden Giant Slime displays ×∞ (BREAK ×2) & live SILVER Tier")
+	main._on_return_to_party()
+
 	print("=== 2D Verification Complete: %d failure(s) ===" % failures.size())
 	get_tree().quit(0 if failures.is_empty() else 1)

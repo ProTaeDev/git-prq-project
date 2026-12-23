@@ -110,6 +110,15 @@ func setup(
 		_base_weapon_pos = weapon_pivot.position
 		_base_weapon_rot = weapon_pivot.rotation
 
+func set_facing_sign(new_sign: float) -> void:
+	var s: float = 1.0 if new_sign >= 0.0 else -1.0
+	if is_equal_approx(facing_sign, s):
+		return
+	facing_sign = s
+	_base_weapon_pos.x = absf(_base_weapon_pos.x) * s
+	if weapon_pivot != null:
+		weapon_pivot.position.x = _base_weapon_pos.x
+
 func set_sprite_frames(frames: SpriteFrames) -> void:
 	if animated_sprite == null or frames == null:
 		return

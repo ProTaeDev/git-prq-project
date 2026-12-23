@@ -393,6 +393,7 @@ func step(battle_delta: float, alive_players: int, alive_enemies: int) -> String
 				var lane_y: float = float(_travel_lane_y.get(p, p.global_position.y))
 				var next_y: float = lerpf(p.global_position.y, lane_y, clampf(battle_delta * 4.0, 0.0, 1.0))
 				p.global_position = Vector2(next_x, next_y)
+				p.set_facing_sign(1.0)
 				p.anim_state = CombatEnums.UnitAnimState.RUN
 				if p.animator != null:
 					p.animator.step(battle_delta, CombatEnums.UnitAnimState.RUN, 0.0)

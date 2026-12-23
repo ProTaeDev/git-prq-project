@@ -54,6 +54,7 @@ extends Resource
 @export var enhanced_skill: SkillData
 @export var sub_skill: SkillData
 @export var boss_skills: Array[BossSkillData] = [] ## Conditional Rotation Boss Skills (T03-01)
+@export var boss_hp_bars: int = 5 ## Number of stacked HP bars shown on the Large Top Boss HUD (e.g. x5)
 
 func get_asset_character_id() -> String:
 	return base_character_id if not base_character_id.is_empty() else unit_id
@@ -85,6 +86,7 @@ func clone_unit_data() -> UnitData:
 	copy.visual_shape_id = visual_shape_id
 	copy.collision_radius_px = collision_radius_px
 	copy.enemy_tier = enemy_tier
+	copy.boss_hp_bars = boss_hp_bars
 	copy.target_behavior = target_behavior
 	copy.sprite_frames_dir = sprite_frames_dir
 	copy.ex_cutin_texture_path = ex_cutin_texture_path

@@ -67,6 +67,7 @@ func step(battle_delta: float, all_units: Array, focus_target: Node2D, config: B
 			state = CombatEnums.AIState.MOVE
 			_in_attack_stance = false
 			unit.anim_state = CombatEnums.UnitAnimState.RUN
+			unit.set_facing_toward_x(supply.global_position.x)
 			MovementSystem.move_unit_toward(
 				unit,
 				supply.global_position,
@@ -127,6 +128,7 @@ func step(battle_delta: float, all_units: Array, focus_target: Node2D, config: B
 		if can_move:
 			state = CombatEnums.AIState.MOVE
 			unit.anim_state = CombatEnums.UnitAnimState.RUN
+			unit.set_facing_toward_x(current_target.global_position.x)
 			MovementSystem.move_unit_toward(
 				unit,
 				current_target.global_position,
@@ -140,6 +142,7 @@ func step(battle_delta: float, all_units: Array, focus_target: Node2D, config: B
 			unit.anim_state = CombatEnums.UnitAnimState.IDLE
 	else:
 		state = CombatEnums.AIState.ATTACK
+		unit.set_facing_toward_x(current_target.global_position.x)
 		if can_move:
 			MovementSystem.apply_idle_separation(unit, battle_delta, all_units, config)
 		if can_atk and _attack_cooldown <= 0.0:

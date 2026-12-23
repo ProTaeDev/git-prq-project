@@ -90,6 +90,17 @@ var _boss_cast_panel: PanelContainer
 var _boss_cast_lbl: Label
 var _boss_cast_bar: ProgressBar
 
+# Large Top-Center Boss Multi-Bar HP HUD (x5 layered bars / x∞ Damage Milestone Gauge)
+var _boss_hp_panel: PanelContainer
+var _boss_hp_name_lbl: Label
+var _boss_hp_count_lbl: Label
+var _boss_hp_val_lbl: Label
+var _boss_hp_bar_bg: Control
+var _boss_hp_bar_next: ColorRect
+var _boss_hp_bar_cur: ColorRect
+var _boss_hp_bar_shield: ColorRect
+var _boss_hp_ticks: Control
+
 func setup(p_battle_manager: BattleManager, p_battlefield: Battlefield2D) -> void:
 	battle_manager = p_battle_manager
 	battlefield = p_battlefield
@@ -816,10 +827,12 @@ func _process(delta: float) -> void:
 			var pc := battle_manager.pve_controller
 			var mode_s := " [Single Wave Test]" if pc.single_wave_index >= 0 else ""
 			_wave_status_lbl.text = "Wave %d / %d (%s)%s  •  Enemies: %d  •  Time: %.1fs" % [
-				pc.get_display_wave_number(), pc.total_waves, pc.get_current_wave_name(), mode_s, rem_e, elapsed_t
+				pc.get_display_wave_number(), pc.total_waves, pc.get_current_wave_name(), mode_s, pc.get_remaining_enemy_count(), elapsed_t
 			]
 		else:
 			_wave_status_lbl.text = "Enemies Remaining: %d  •  Elapsed: %.1fs" % [rem_e, elapsed_t]
+
+	_refresh_boss_big_hp_hud()
 
 	# Project overhead bars for each alive 2D CombatUnit
 	if battlefield != null:
@@ -1409,12 +1422,102 @@ func _build_pve_wave_hud() -> void:
 		_dbg_stats_btn.text = "Enemy Stats: ON" if _show_enemy_stats_debug else "Enemy Stats: OFF"
 	); wh.add_child(_dbg_stats_btn)
 
-	# Wave Transition Indicator Banner
+	# Large Top-Center Boss Multi-Bar HP HUD (x5 Stacked Colored Bars / x∞ Golden Slime Damage Gauge)
+	_boss_hp_panel = PanelContainer.new()
+	_boss_hp_panel.anchor_left = 0.21
+	_boss_hp_panel.anchor_right = 0.79
+	_boss_hp_panel.offset_top = 92
+	_boss_hp_panel.offset_bottom = 148
+	_boss_hp_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_panel.visible = false
+	var bhst := StyleBoxFlat.new()
+	bhst.bg_color = Color(0.11, 0.08, 0.16, 0.92)
+	bhst.set_border_width_all(2)
+	bhst.border_color = Color("#F2C94C")
+	bhst.set_corner_radius_all(8)
+	bhst.set_content_margin_all(7)
+	_boss_hp_panel.add_theme_stylebox_override("panel", bhst)
+	add_child(_boss_hp_panel)
+
+	var bhv := VBoxContainer.new()
+	bhv.add_theme_constant_override("separation", 4)
+	bhv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_panel.add_child(bhv)
+
+	var bh_top := HBoxContainer.new()
+	bh_top.add_theme_constant_override("separation", 8)
+	bh_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bhv.add_child(bh_top)
+
+	_boss_hp_name_lbl = Label.new()
+	_boss_hp_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_boss_hp_name_lbl.add_theme_font_size_override("font_size", 14)
+	_boss_hp_name_lbl.add_theme_color_override("font_color", Color("#FFF3C4"))
+	_boss_hp_name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bh_top.add_child(_boss_hp_name_lbl)
+
+	_boss_hp_val_lbl = Label.new()
+	_boss_hp_val_lbl.add_theme_font_size_override("font_size", 12)
+	_boss_hp_val_lbl.add_theme_color_override("font_color", Color("#E6E2F0"))
+	_boss_hp_val_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bh_top.add_child(_boss_hp_val_lbl)
+
+	_boss_hp_count_lbl = Label.new()
+	_boss_hp_count_lbl.add_theme_font_size_override("font_size", 15)
+	_boss_hp_count_lbl.add_theme_color_override("font_color", Color("#FFD166"))
+	_boss_hp_count_lbl.add_theme_color_override("font_outline_color", Color("#1C1524"))
+	_boss_hp_count_lbl.add_theme_constant_override("outline_size", 3)
+	_boss_hp_count_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bh_top.add_child(_boss_hp_count_lbl)
+
+	# Layered Multi-Bar Track (Background -> Next Bar Color -> Active Bar Color -> Shield -> 5-Segment Dividers)
+	_boss_hp_bar_bg = Control.new()
+	_boss_hp_bar_bg.custom_minimum_size = Vector2(0, 18)
+	_boss_hp_bar_bg.clip_contents = true
+	_boss_hp_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bhv.add_child(_boss_hp_bar_bg)
+
+	var track_bg := ColorRect.new()
+	track_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	track_bg.color = Color(0.06, 0.05, 0.09, 0.96)
+	track_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_bar_bg.add_child(track_bg)
+
+	_boss_hp_bar_next = ColorRect.new()
+	_boss_hp_bar_next.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_boss_hp_bar_next.color = Color(0.0, 0.0, 0.0, 0.0)
+	_boss_hp_bar_next.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_bar_bg.add_child(_boss_hp_bar_next)
+
+	_boss_hp_bar_cur = ColorRect.new()
+	_boss_hp_bar_cur.anchor_left = 0.0
+	_boss_hp_bar_cur.anchor_top = 0.0
+	_boss_hp_bar_cur.anchor_bottom = 1.0
+	_boss_hp_bar_cur.anchor_right = 1.0
+	_boss_hp_bar_cur.color = Color("#E0475B")
+	_boss_hp_bar_cur.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_bar_bg.add_child(_boss_hp_bar_cur)
+
+	_boss_hp_bar_shield = ColorRect.new()
+	_boss_hp_bar_shield.anchor_left = 0.0
+	_boss_hp_bar_shield.anchor_top = 0.0
+	_boss_hp_bar_shield.anchor_bottom = 0.35
+	_boss_hp_bar_shield.anchor_right = 0.0
+	_boss_hp_bar_shield.color = Color("#F288BA")
+	_boss_hp_bar_shield.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_bar_bg.add_child(_boss_hp_bar_shield)
+
+	_boss_hp_ticks = _BossBarTickOverlay.new()
+	_boss_hp_ticks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_boss_hp_ticks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_hp_bar_bg.add_child(_boss_hp_ticks)
+
+	# Wave Transition Indicator Banner (positioned cleanly below Boss Bar)
 	_wave_banner_panel = PanelContainer.new()
 	_wave_banner_panel.anchor_left = 0.28
 	_wave_banner_panel.anchor_right = 0.72
-	_wave_banner_panel.offset_top = 98
-	_wave_banner_panel.offset_bottom = 142
+	_wave_banner_panel.offset_top = 154
+	_wave_banner_panel.offset_bottom = 196
 	_wave_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_wave_banner_panel.visible = false
 	var bst := StyleBoxFlat.new()
@@ -1437,8 +1540,8 @@ func _build_pve_wave_hud() -> void:
 	_boss_cast_panel = PanelContainer.new()
 	_boss_cast_panel.anchor_left = 0.28
 	_boss_cast_panel.anchor_right = 0.72
-	_boss_cast_panel.offset_top = 148
-	_boss_cast_panel.offset_bottom = 196
+	_boss_cast_panel.offset_top = 154
+	_boss_cast_panel.offset_bottom = 202
 	_boss_cast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_cast_panel.visible = false
 	var bcst := StyleBoxFlat.new()
@@ -1483,6 +1586,83 @@ func _on_boss_skill_done(_boss: Node, _sk: BossSkillData, _hits: Array, _dmg: fl
 func _on_boss_skill_cancelled(_boss: Node, _sk: BossSkillData, _interrupted: bool) -> void:
 	if _boss_cast_panel != null:
 		_boss_cast_panel.visible = false
+
+func _get_boss_bar_layer_color(layer_idx: int) -> Color:
+	var palette: Array[Color] = [
+		Color("#E0475B"), # x1 (Final bar — Crimson)
+		Color("#ED8A3E"), # x2 (Orange)
+		Color("#F2C94C"), # x3 (Gold)
+		Color("#39B886"), # x4 (Emerald)
+		Color("#7B6CF6"), # x5 (Violet)
+		Color("#4BB6E8"), # x6+ (Sky Cyan)
+	]
+	return palette[posmod(layer_idx, palette.size())]
+
+func _refresh_boss_big_hp_hud() -> void:
+	if _boss_hp_panel == null or battle_manager == null:
+		return
+	var active_boss: CombatUnit = null
+	for e in battle_manager.enemy_combat_units:
+		if is_instance_valid(e) and e.is_alive() and e.unit_data != null:
+			if e.unit_data.enemy_tier == CombatEnums.EnemyTier.BOSS or e.unit_data.unit_class == CombatEnums.UnitClass.BOSS:
+				active_boss = e
+				break
+	if active_boss == null:
+		_boss_hp_panel.visible = false
+		return
+
+	_boss_hp_panel.visible = true
+	var u: UnitData = active_boss.unit_data
+	var def_tag := CombatEnums.defense_type_name(u.defense_type).to_upper()
+	_boss_hp_name_lbl.text = "♛ %s   [%s]" % [u.display_name.to_upper(), def_tag]
+
+	if active_boss.behavior_hp_mode == "INFINITE":
+		# Money Farm Infinite-HP Boss: show x∞ badge + Looping Golden Damage Milestone Bar (every 2,000 dmg = 1 bar break!)
+		var total_dmg: float = battle_manager.stats_tracker.total_player_damage if battle_manager.stats_tracker != null else 0.0
+		var bar_step: float = 2000.0
+		var bars_broken: int = int(floor(total_dmg / bar_step))
+		var cur_fill: float = clampf(fmod(total_dmg, bar_step) / bar_step, 0.0, 1.0)
+		var tier_txt := "BRONZE"
+		if battle_manager.pve_controller != null and battle_manager.pve_controller.active:
+			var mon := CombatStatsTracker.compute_money_reward_preview(battle_manager.pve_controller.stage_config, total_dmg)
+			tier_txt = str(mon["tier_name"]).to_upper()
+		_boss_hp_count_lbl.text = "×∞  (BREAK ×%d)" % bars_broken
+		_boss_hp_val_lbl.text = "TOTAL DMG: %.0f  •  TIER: [%s]" % [total_dmg, tier_txt]
+		_boss_hp_bar_next.color = _get_boss_bar_layer_color(bars_broken).darkened(0.45)
+		_boss_hp_bar_cur.color = _get_boss_bar_layer_color(bars_broken + 1)
+		_boss_hp_bar_cur.anchor_right = cur_fill
+		_boss_hp_bar_shield.anchor_right = 0.0
+		return
+
+	# Standard Multi-Bar Boss (e.g. x5 stacked HP bars)
+	var total_bars: int = maxi(1, u.boss_hp_bars)
+	var hp_per_bar: float = maxf(1.0, active_boss.max_hp / float(total_bars))
+	var cur_hp: float = clampf(active_boss.current_hp, 0.0, active_boss.max_hp)
+	var bars_left: int = clampi(int(ceil(cur_hp / hp_per_bar)), 1, total_bars)
+	var cur_bar_hp: float = cur_hp - float(bars_left - 1) * hp_per_bar
+	var fill_ratio: float = clampf(cur_bar_hp / hp_per_bar, 0.0, 1.0)
+
+	_boss_hp_count_lbl.text = "×%d" % bars_left
+	_boss_hp_val_lbl.text = "%.0f / %.0f" % [cur_hp, active_boss.max_hp]
+	_boss_hp_bar_cur.color = _get_boss_bar_layer_color(bars_left - 1)
+	_boss_hp_bar_next.color = _get_boss_bar_layer_color(bars_left - 2) if bars_left > 1 else Color(0.06, 0.05, 0.09, 0.0)
+	_boss_hp_bar_cur.anchor_right = fill_ratio
+
+	var sh: float = active_boss.shield_manager.get_total_shield() if active_boss.shield_manager != null else 0.0
+	_boss_hp_bar_shield.anchor_right = clampf(sh / hp_per_bar, 0.0, 1.0)
+
+class _BossBarTickOverlay extends Control:
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		if w <= 4.0 or h <= 2.0:
+			return
+		# Draw crisp 5-segment dividers + subtle top sheen
+		draw_rect(Rect2(0, 0, w, h * 0.28), Color(1.0, 1.0, 1.0, 0.14), true)
+		for i in range(1, 5):
+			var x: float = w * float(i) / 5.0
+			draw_line(Vector2(x, 0.0), Vector2(x, h), Color(0.05, 0.04, 0.08, 0.65), 1.5)
+		draw_rect(Rect2(0, 0, w, h), Color(0.95, 0.85, 0.45, 0.55), false, 1.5)
 
 func _on_pve_stage_started(stage_name: String, total_waves: int, single_wave_mode: bool) -> void:
 	var suffix := " [Wave Debug]" if single_wave_mode else (" (%d Waves)" % total_waves)

@@ -131,6 +131,33 @@ func get_hud_anchor_world_pos() -> Vector2:
 func get_facing_sign() -> float:
 	return _facing_sign
 
+## Flips the character horizontally using the SAME single-direction sprite (no new sprites required).
+func set_facing_sign(new_sign: float) -> void:
+	var s: float = 1.0 if new_sign >= 0.0 else -1.0
+	if is_equal_approx(_facing_sign, s):
+		return
+	_facing_sign = s
+	if _animated_sprite != null:
+		_animated_sprite.flip_h = (_facing_sign < 0.0)
+		_animated_sprite.offset.x = -8.0 * _facing_sign
+	if _chibi_drawer != null:
+		_chibi_drawer.facing_sign = _facing_sign
+		_chibi_drawer.queue_redraw()
+	if _weapon_pivot != null:
+		_weapon_pivot.facing_sign = _facing_sign
+		var sc: float = unit_data.visual_scale if unit_data != null else 1.0
+		_weapon_pivot.position.x = 24.0 * _facing_sign * sc
+		_weapon_pivot.queue_redraw()
+	if animator != null:
+		animator.set_facing_sign(_facing_sign)
+
+## Faces horizontally toward target_x with a deadzone so pure vertical Y movement NEVER flips or jitters.
+func set_facing_toward_x(target_x: float, deadzone_px: float = 12.0) -> void:
+	var dx: float = target_x - global_position.x
+	if absf(dx) <= deadzone_px:
+		return
+	set_facing_sign(1.0 if dx > 0.0 else -1.0)
+
 func step_simulation(battle_delta: float, all_units: Array, focus_target: Node2D, config: BattleConfig) -> void:
 	if not _alive:
 		return
@@ -233,6 +260,7 @@ func perform_normal_attack(target: Node2D) -> bool:
 	_cur_recov_dur = float(timings["recovery"])
 
 	_attack_target = target
+	set_facing_toward_x(target.global_position.x, 8.0)
 	_attack_phase_elapsed = 0.0
 	_attack_phase_duration = _cur_windup_dur
 	anim_state = CombatEnums.UnitAnimState.ATTACK_WINDUP
